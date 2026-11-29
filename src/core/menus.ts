@@ -361,6 +361,8 @@ export function createMenus(context: {
             /** 第二步更换菜单 ID，旧模型按钮不能被当作推理档位重复提交。 */
             closeMenu(channelId, key, content.messageId);
             const text = `Model: ${model.label}\nChoose reasoning`;
+            /** 仅标记 Codex 明确返回的默认档位，AGY 的推断值不用于标注。 */
+            const defaultEffort = current.agent === "codex" ? model.defaultReasoningEffort : null;
             current.modelMenu = {
               stage: "reasoning",
               id: crypto.randomUUID(),
@@ -368,7 +370,7 @@ export function createMenus(context: {
               model: { id: model.id, label: model.label },
               options: model.reasoningEfforts.map((effort) => ({
                 id: effort.id,
-                label: `${effort.id}${effort.id === model.defaultReasoningEffort ? " (default)" : ""}`,
+                label: `${effort.id}${effort.id === defaultEffort ? " (default)" : ""}`,
               })),
               /** 原消息已确认归属，编辑回执返回前也能接收新按钮的选择。 */
               messages: [{ messageId: content.messageId, text }],
