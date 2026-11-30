@@ -313,11 +313,11 @@ Codex 模型、provider 和认证优先沿用服务用户已有配置。应用�
 
 `/permissions` 使用固定四档：Ask for approval（workspace-write / on-request / user）、Approve for me（workspace-write / on-request / auto_review）、Full Access（danger-full-access / never / user）和 Read Only（read-only / on-request / user）。三项分别对应 sandbox、approvalPolicy 和 approvalsReviewer；定义集中在 Codex 适配器，菜单和执行共用。核心层仅依赖 Agent 提供的模式 ID、名称，以及任务输入的模式 ID，不保存 Codex 协议参数，也不增加权限查询连接或后台工作循环。
 
-聊天保存当前选择，任务提交时复制模式 ID；显式空值表示沿用默认模式。选择跨重启与同目录 `/new` 保留，换目录恢复默认。菜单使用独立 UUID、原消息与聊天校验、10 分钟有效期；重新打开、新建会话、切换目录和重启均撤回旧按钮，发送途中的旧菜单由迟到回执清理。菜单与选择都通过现有 outbox 持久化，点击回调不执行 RPC。新建或恢复 Codex 会话时传入所选模式，并核对服务端返回的三项实际设置；拒绝或不符时不发送 turn/start。运行中切换不改变当前任务及 turn/steer，状态查询在模式不同时分别展示。
+聊天保存当前选择，任务提交时复制模式 ID；显式空值在新建会话时沿用默认 Ask for approval，在恢复已有会话时沿用该会话原权限，不改写其他客户端正在使用的共享会话设置。选择跨重启与同目录 `/new` 保留，换目录恢复默认。菜单使用独立 UUID、原消息与聊天校验、10 分钟有效期；重新打开、新建会话、切换目录和重启均撤回旧按钮，发送途中的旧菜单由迟到回执清理。菜单与选择都通过现有 outbox 持久化，点击回调不执行 RPC。新建会话或显式选择模式恢复会话时传入所选模式，并核对服务端返回的三项实际设置；若目标会话已被其他客户端订阅导致 `thread/resume` 忽略覆盖，则先核验 `configRequirements/read`，再经 `turn/start` 传入 `approvalPolicy`、`approvalsReviewer` 和 `sandboxPolicy` 生效，托管策略禁止时不发送 `turn/start`。运行中切换不改变当前任务及 turn/steer，状态查询在模式不同时分别展示。
 
 `/model` 复用权限菜单的选项结构、回调校验与 outbox 清理。模型目录由独立循环通过 Agent.listModels 读取，Codex 适配器使用单独的后台连接分页调用 model/list，返回模型 ID、名称、支持的推理档位及默认档位；查询总时限为 15 秒，失败保留原选择，关停取消查询，不占用任务连接或入站控制路径。菜单 ID 防止迟到查询覆盖新菜单，列表不写死，也不维护另一套 Provider 配置。[模型目录接口](https://learn.chatgpt.com/docs/app-server#models)
 
-选中模型后使用新菜单 ID 展示该模型的推理档位，并标注默认档位；暂存的模型不改变聊天选择，选完第二步后将模型与推理强度一起保存。无推理选项时直接保存模型，推理强度保留为空并沿用 Codex 配置。两项设置在任务提交时形成快照，跨重启与同目录 `/new` 保留，换目录恢复默认。新任务通过 thread/start 或 thread/resume 传入 model，并核对返回值，再将同一模型和所选 effort 传入 turn/start；恢复已派发轮次不覆盖设置或重新提交输入。
+选中模型后使用新菜单 ID 展示该模型的推理档位，并标注默认档位；暂存的模型不改变聊天选择，选完第二步后将模型与推理强度一起保存。无推理选项时直接保存模型，推理强度保留为空并沿用 Codex 配置。两项设置在任务提交时形成快照，跨重启与同目录 `/new` 保留，换目录恢复默认。新任务通过 thread/start 或 thread/resume 传入 model，未加载会话与新会话严格核对返回值，已加载共享会话在 `thread/resume` 忽略覆盖时由 `turn/start` 传入同一模型与所选 effort 生效；恢复已派发轮次不覆盖设置或重新提交输入。
 
 模型菜单明确区分 loading、model、reasoning 三个阶段，各阶段的数据由联合类型约束，阶段标记和对应字段必须完整。菜单使用 Agent 返回的模型、权限与推理选项，默认值文案不绑定具体 Agent；新增 IM 时可以复用选择规则。核心层保存菜单与消息关联，连接器负责渲染按钮并返回发送回执。
 

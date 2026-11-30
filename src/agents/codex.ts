@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { connect } from "node:net";
 import { homedir } from "node:os";
-import { basename, isAbsolute, join } from "node:path";
+import { basename, isAbsolute, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { JSONRPCErrorException } from "json-rpc-2.0";
 import WebSocket from "ws";
@@ -215,6 +215,79 @@ const permissionModes = [
     config: { sandbox: "read-only", approvalPolicy: "on-request", approvalsReviewer: "user" },
   },
 ] as const;
+
+type CodexPermissionMode = (typeof permissionModes)[number];
+
+/** 托管策略校验结构；仅消费可能拒绝权限覆盖的限制字段。 */
+const configRequirementsSchema = z.object({
+  requirements: z
+    .object({
+      allowedApprovalPolicies: z.array(z.unknown()).nullish(),
+      allowedSandboxModes: z.array(z.string()).nullish(),
+      autoReview: z
+        .object({
+          requiredOnModels: z.array(z.string()).nullish(),
+        })
+        .nullish(),
+    })
+    .nullish(),
+});
+
+/** turn/start 覆盖 workspaceWrite 时补读本机目录的额外写权限与网络配置。 */
+const workspaceWriteConfigSchema = z.object({
+  config: z.object({
+    sandbox_workspace_write: z
+      .object({
+        writable_roots: z.array(z.string()).optional(),
+        network_access: z.boolean().optional(),
+        exclude_tmpdir_env_var: z.boolean().optional(),
+        exclude_slash_tmp: z.boolean().optional(),
+      })
+      .nullish(),
+  }),
+});
+
+/** 核对服务端返回的三项权限设置是否与目标预设一致。 */
+function matchesPermissionMode(
+  response: {
+    approvalPolicy: unknown;
+    approvalsReviewer: string;
+    sandbox: { type: string };
+  },
+  mode: CodexPermissionMode,
+) {
+  return (
+    response.approvalPolicy === mode.config.approvalPolicy &&
+    response.approvalsReviewer === mode.config.approvalsReviewer &&
+    response.sandbox.type.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`) ===
+      mode.config.sandbox
+  );
+}
+
+/** 构造 turn/start 所需的 SandboxPolicy；workspaceWrite 尽量保留本机 config.toml 子项。 */
+function buildTurnSandboxPolicy(
+  sandbox: CodexPermissionMode["config"]["sandbox"],
+  cwd: string,
+  workspaceWrite?: z.infer<typeof workspaceWriteConfigSchema>["config"]["sandbox_workspace_write"],
+) {
+  if (sandbox === "danger-full-access") return { type: "dangerFullAccess" as const };
+  if (sandbox === "read-only") return { type: "readOnly" as const };
+  return {
+    type: "workspaceWrite" as const,
+    ...(workspaceWrite?.writable_roots
+      ? { writableRoots: workspaceWrite.writable_roots.map((root) => resolve(cwd, root)) }
+      : {}),
+    ...(workspaceWrite?.network_access !== undefined
+      ? { networkAccess: workspaceWrite.network_access }
+      : {}),
+    ...(workspaceWrite?.exclude_tmpdir_env_var !== undefined
+      ? { excludeTmpdirEnvVar: workspaceWrite.exclude_tmpdir_env_var }
+      : {}),
+    ...(workspaceWrite?.exclude_slash_tmp !== undefined
+      ? { excludeSlashTmp: workspaceWrite.exclude_slash_tmp }
+      : {}),
+  };
+}
 
 /** 连接独立的 Codex 后台服务；Tellrun 退出不结束后台轮次。 */
 export async function createCodexAgent(command = "codex"): Promise<Agent> {
@@ -1311,10 +1384,13 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
                   text: "Codex stop unconfirmed. Could not reconnect to the task.",
                 }
               : { status: "cancelled", text: "Stopped before starting." };
-        const permissionMode = permissionModes.find(
-          (mode) => mode.id === (input.permissionMode ?? "default"),
-        );
-        if (!permissionMode)
+        /** 已有会话未显式选择权限时沿用会话原权限；新会话沿用默认 Ask for approval。 */
+        const requestedPermissionMode =
+          input.permissionMode ?? (input.sessionId ? undefined : "default");
+        const permissionMode = requestedPermissionMode
+          ? permissionModes.find((mode) => mode.id === requestedPermissionMode)
+          : undefined;
+        if (requestedPermissionMode && !permissionMode)
           throw new Error(
             "Codex permission mode unavailable. Choose another mode with /permissions.",
           );
@@ -1369,12 +1445,14 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
             "Codex task turn missing. Task not resubmitted; check the local session.",
           );
         }
+        let existingStatus: string | undefined;
         if (input.sessionId) {
           /** 先查询共享会话，忙碌时不恢复配置、不追加输入，也不中断其他客户端任务。 */
           const current = z
             .object({ thread: z.object({ status: z.object({ type: z.string() }) }) })
             .parse(await request("thread/read", { threadId: input.sessionId }));
-          if (!["idle", "notLoaded"].includes(current.thread.status.type))
+          existingStatus = current.thread.status.type;
+          if (!["idle", "notLoaded"].includes(existingStatus))
             throw new Error(
               "Codex session busy or unavailable. Message not sent; wait until it is idle.",
             );
@@ -1396,25 +1474,63 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
             await request(input.sessionId ? "thread/resume" : "thread/start", {
               ...(input.sessionId ? { threadId: input.sessionId, excludeTurns: true } : {}),
               cwd: input.cwd,
-              ...permissionMode.config,
+              ...(permissionMode ? permissionMode.config : {}),
               ...(input.model ? { model: input.model } : {}),
             }),
           );
         if (response.thread.status.type !== "idle")
           throw new Error("Codex session busy. Message not sent; wait until it is idle.");
-        /** 模型被服务端替换时停止派发，避免悄悄使用其他模型。 */
-        if (input.model && response.model !== input.model)
+        /** 已被其他客户端订阅的活跃会话在 thread/resume 时会忽略覆盖，改由 turn/start 生效。 */
+        const resumedLoadedThread = Boolean(input.sessionId && existingStatus === "idle");
+        /** 未被其他客户端占用时模型被服务端替换，立即停止派发，避免悄悄使用其他模型。 */
+        if (input.model && response.model !== input.model && !resumedLoadedThread)
           throw new Error("Codex did not apply the selected model. Open /model and choose again.");
-        /** 使用服务端实际返回值核实预设，不能在权限被改写时仍启动任务。 */
-        if (
-          response.approvalPolicy !== permissionMode.config.approvalPolicy ||
-          response.approvalsReviewer !== permissionMode.config.approvalsReviewer ||
-          response.sandbox.type.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`) !==
-            permissionMode.config.sandbox
-        )
-          throw new Error(
-            "Codex did not apply the selected permission mode. Task not started; check config and choose a mode with /permissions.",
+        let turnPermissionOverride:
+          | {
+              approvalPolicy: CodexPermissionMode["config"]["approvalPolicy"];
+              approvalsReviewer: CodexPermissionMode["config"]["approvalsReviewer"];
+              sandboxPolicy: ReturnType<typeof buildTurnSandboxPolicy>;
+            }
+          | undefined;
+        /** 使用服务端实际返回值核实预设；已加载共享会话在 resume 忽略覆盖时，先核验托管策略再改由 turn/start 覆盖。 */
+        if (permissionMode && !matchesPermissionMode(response, permissionMode)) {
+          if (!resumedLoadedThread)
+            throw new Error(
+              "Codex did not apply the selected permission mode. Task not started; check config and choose a mode with /permissions.",
+            );
+          const { requirements } = configRequirementsSchema.parse(
+            await request("configRequirements/read", undefined),
           );
+          const effectiveModel = input.model ?? response.model;
+          if (
+            (requirements?.allowedApprovalPolicies &&
+              !requirements.allowedApprovalPolicies.includes(
+                permissionMode.config.approvalPolicy,
+              )) ||
+            (requirements?.allowedSandboxModes &&
+              !requirements.allowedSandboxModes.includes(permissionMode.config.sandbox)) ||
+            (requirements?.autoReview?.requiredOnModels?.includes(effectiveModel) &&
+              permissionMode.config.approvalsReviewer !== "auto_review")
+          )
+            throw new Error(
+              "Codex did not apply the selected permission mode. Task not started; check config and choose a mode with /permissions.",
+            );
+          const workspaceWrite =
+            permissionMode.config.sandbox === "workspace-write"
+              ? workspaceWriteConfigSchema.parse(
+                  await request("config/read", { cwd: input.cwd, includeLayers: false }),
+                ).config.sandbox_workspace_write
+              : undefined;
+          turnPermissionOverride = {
+            approvalPolicy: permissionMode.config.approvalPolicy,
+            approvalsReviewer: permissionMode.config.approvalsReviewer,
+            sandboxPolicy: buildTurnSandboxPolicy(
+              permissionMode.config.sandbox,
+              input.cwd,
+              workspaceWrite,
+            ),
+          };
+        }
         sessionId = response.thread.id;
         input.onSession(sessionId);
         if (controller.signal.aborted)
@@ -1426,6 +1542,7 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
           request("turn/start", {
             threadId: sessionId,
             input: createCodexInput(input.prompt, input.attachments),
+            ...(turnPermissionOverride ?? {}),
             ...(input.model ? { model: input.model } : {}),
             ...(input.reasoningEffort ? { effort: input.reasoningEffort } : {}),
           }),

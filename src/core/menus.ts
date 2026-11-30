@@ -253,9 +253,13 @@ export function createMenus(context: {
           return;
         }
         channel.permissionMenu = menu;
+        const currentPermission =
+          options.find((mode) => mode.id === channel.permissionMode)?.label ??
+          channel.permissionMode ??
+          (channel.sessionId ? "Session default" : (options[0]?.label ?? "Not set"));
         context.enqueueReply(
           channelId,
-          `Permissions\nCurrent selection: ${options.find((mode) => mode.id === channel.permissionMode)?.label ?? channel.permissionMode ?? options[0]?.label ?? "Not set"}\n\n${options.map((mode, index) => `${index + 1}. ${mode.label}`).join("\n")}\n\nApplies to future tasks. The current task keeps its permissions. Modes are subject to local configuration.`,
+          `Permissions\nCurrent selection: ${currentPermission}\n\n${options.map((mode, index) => `${index + 1}. ${mode.label}`).join("\n")}\n\nApplies to future tasks. The current task keeps its permissions. Modes are subject to local configuration.`,
           { permissionMenuId: menu.id },
         );
       });

@@ -562,12 +562,13 @@ export function createRelayService(options: {
                       .join("\n");
                   })
                   .join("\n\n");
-                /** 权限选择与任务快照沿用同一显示规则。 */
-                const formatPermissions = (mode: string | null) =>
+                /** 权限选择与任务快照沿用同一显示规则；已有会话未显式指定时沿用会话原权限。 */
+                const formatPermissions = (mode: string | null, hasSession: boolean) =>
                   statusAgent.permissionModes.find((option) => option.id === mode)?.label ??
                   mode ??
-                  statusAgent.permissionModes[0]?.label ??
-                  "Not set";
+                  (hasSession
+                    ? "Session default"
+                    : (statusAgent.permissionModes[0]?.label ?? "Not set"));
                 const configuredList = options.agents.list();
                 options.state.reply(
                   snapshot.id,
@@ -584,9 +585,12 @@ export function createRelayService(options: {
                     `Session name: ${sessionName}`,
                     `Model: ${formatModel(model)}`,
                     showTaskModel ? `Task model: ${formatModel(taskModel)}` : undefined,
-                    `Permissions: ${formatPermissions(snapshot.permissionMode)}`,
-                    task && task.permissionMode !== snapshot.permissionMode
-                      ? `Task permissions: ${formatPermissions(task.permissionMode)}`
+                    `Permissions: ${formatPermissions(snapshot.permissionMode, Boolean(snapshot.sessionId))}`,
+                    task &&
+                    (task.permissionMode !== snapshot.permissionMode ||
+                      (task.permissionMode === null &&
+                        Boolean(task.sessionId) !== Boolean(snapshot.sessionId)))
+                      ? `Task permissions: ${formatPermissions(task.permissionMode, Boolean(task.sessionId))}`
                       : undefined,
                     `Task: ${task ? `#${task.id} ${statuses[task.status]}${task.cron ? ` · Cron #${task.cron.id}` : ""}` : "idle"}`,
                     task?.interactions.length

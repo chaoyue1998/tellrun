@@ -120,7 +120,7 @@ Tellrun 在线时触发，定时计划仍在所有任务空闲时串行领取；
 
 默认建议使用 Codex 的工作区写入权限与按需审批策略。允许范围内的操作可直接执行；只有 Codex 明确发起的审批请求才显示审批交互，因此不是每一条命令都弹出按钮。操作范围受运行时实际配置和托管策略约束。[Codex 审批说明](https://learn.chatgpt.com/docs/app-server#approvals)
 
-`/permissions` 固定提供 Codex CLI 0.165.0 的 Ask for approval、Approve for me、Full Access 和 Read Only 四种模式，默认 Ask for approval。模式在提交任务时形成快照，执行中的新选择只影响后续任务；`/status` 区分所选模式与当前任务模式。选择跨重启保存，`/new` 沿用选择，切换目录恢复默认。可用性由 Codex 在启动任务时校验，拒绝或返回设置不符时不提交任务；本次不提供自定义 permission profile 发现。
+`/permissions` 固定提供 Codex CLI 0.165.0 的 Ask for approval、Approve for me、Full Access 和 Read Only 四种模式；新建会话默认 Ask for approval，接入已有会话且未显式选择时沿用该会话原权限。模式在提交任务时形成快照，执行中的新选择只影响后续任务；`/status` 区分所选模式与当前任务模式。选择跨重启保存，`/new` 沿用选择，切换目录恢复默认。可用性由 Codex 在启动任务时结合本地配置与托管策略校验，拒绝或不符时不提交任务；本次不提供自定义 permission profile 发现。
 
 | 情况 | 产品行为 |
 | --- | --- |
