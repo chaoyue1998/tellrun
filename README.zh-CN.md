@@ -2,11 +2,11 @@
   <img src="docs/assets/tellrun-icon.png" alt="Tellrun 图标" width="128" height="128" />
 </p>
 
-# Tellrun — 通过 Telegram 远程使用 AI 编程 Agent
+# Tellrun — 面向 AI 编程 Agent 的轻量级 Telegram 机器人
 
-**Tellrun 是可自行部署的 Telegram 机器人，支持接入 OpenAI Codex CLI 与 Antigravity CLI (`agy`)，提供远程 AI 编程、持久化会话和流式回复。**
+**Tellrun 将 Telegram 接到你服务器上的 OpenAI Codex CLI 或 Antigravity CLI（`agy`）。** 通过 npm 安装即可复用已有的 CLI。Tellrun 把配置和任务状态保存在本地 JSON 文件中，无需单独部署数据库。
 
-在服务器上运行 Tellrun，即可通过手机或电脑上的 Telegram 提交编码任务、继续对话和查看执行结果，无需一直保持 SSH 终端连接。
+在手机或电脑上打开 Telegram，就能提交编码任务、继续上次的会话，并实时查看流式回复。
 
 [English](https://github.com/chaoyue1998/tellrun/blob/main/README.md) | **简体中文**
 

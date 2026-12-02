@@ -2,11 +2,11 @@
   <img src="docs/assets/tellrun-icon.png" alt="Tellrun icon" width="128" height="128" />
 </p>
 
-# Tellrun — Telegram Bot for AI Coding Agents
+# Tellrun — Lightweight Telegram Bot for AI Coding Agents
 
-**Tellrun is a self-hosted Telegram bot for remote AI coding with OpenAI Codex CLI and Antigravity CLI (`agy`), persistent sessions, and streaming replies.**
+**Tellrun connects Telegram to OpenAI Codex CLI or Antigravity CLI (`agy`) on your server.** Install it with npm and use the CLI you already have. Tellrun saves its configuration and task state in local JSON files, so there’s no database service to manage.
 
-Run Tellrun on your server and use Telegram on your phone or desktop to send coding tasks, continue conversations, and read results without keeping an SSH terminal open.
+From Telegram on your phone or desktop, send coding tasks, resume a session, and read replies as they stream in.
 
 **English** | [简体中文](https://github.com/chaoyue1998/tellrun/blob/main/README.zh-CN.md)
 
