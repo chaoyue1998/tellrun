@@ -77,25 +77,6 @@ const configSelectOptionSchema = z.object({
 });
 
 const sessionCatalogMetaSchema = z.object({
-  modes: z
-    .object({
-      currentModeId: z.string().min(1).nullish(),
-      availableModes: z
-        .array(
-          z.object({
-            id: z.string().min(1),
-            name: z.string().nullish(),
-          }),
-        )
-        .nullish()
-        .transform((value) =>
-          (value ?? []).map((item) => ({
-            id: item.id,
-            label: formatModeLabel(item.id, item.name),
-          })),
-        ),
-    })
-    .nullish(),
   models: z
     .object({
       availableModels: z
@@ -107,7 +88,6 @@ const sessionCatalogMetaSchema = z.object({
             name: item.name ?? item.modelId,
           })),
         ),
-      currentModelId: z.string().min(1).nullish(),
     })
     .nullish(),
   configOptions: z
@@ -205,7 +185,7 @@ interface TaskRuntime {
   respond?: (id: string, answer: InteractionAnswer) => Promise<boolean>;
 }
 
-/** 兼容平铺与分组结构的 ACP configOption 选项提取，避免非 select 配置项导致解析失败。 */
+/** ACP 选择项可以平铺或分组；提取实际可选的值和名称。 */
 function extractSelectOptions(raw: unknown): { value: string; name: string }[] {
   if (!Array.isArray(raw)) return [];
   const extracted: { value: string; name: string }[] = [];
@@ -235,7 +215,7 @@ function parseModelCatalog(meta: z.infer<typeof sessionCatalogMetaSchema>): Mode
   const availableModels = meta.models?.availableModels ?? [];
   const modelOption = meta.configOptions?.find((item) => item.id === "model");
   const thoughtOption = meta.configOptions?.find((item) => item.id === "thought_level");
-  const currentModelId = meta.models?.currentModelId ?? modelOption?.currentValue ?? null;
+  const currentModelId = modelOption?.currentValue ?? null;
   const currentThoughtLevel = thoughtOption?.currentValue ?? null;
   const modelOptions = extractSelectOptions(modelOption?.options);
   const thoughtOptions = extractSelectOptions(thoughtOption?.options);
@@ -244,71 +224,43 @@ function parseModelCatalog(meta: z.infer<typeof sessionCatalogMetaSchema>): Mode
     effortLabels.set(item.value, item.name || item.value);
   }
 
-  /** 判断服务端是否通过扁平 availableModels 区分各模型支持的推理档位。 */
-  const hasAnyFlatEffortVariants = modelOptions.some((base) =>
-    availableModels.some((variant) => {
-      if (!variant.modelId.startsWith(`${base.value}-`)) return false;
-      return knownEffortIds.has(variant.modelId.slice(base.value.length + 1));
-    }),
-  );
-
+  /** model 提供可选模型，availableModels 补充各模型实际支持的推理档位。 */
   const models: AgentModel[] = [];
-  if (modelOptions.length) {
-    for (const base of modelOptions) {
-      const matchedEfforts: AgentOption[] = [];
+  for (const base of modelOptions) {
+    const matchedEfforts: AgentOption[] = [];
+    if (base.value === currentModelId) {
+      /** thought_level 只描述当前模型，其可选值优先于模型变体列表。 */
+      if (thoughtOptions.some((item) => item.value === currentThoughtLevel)) {
+        for (const item of thoughtOptions)
+          matchedEfforts.push({ id: item.value, label: item.name });
+      }
+    } else {
       for (const variant of availableModels) {
         if (!variant.modelId.startsWith(`${base.value}-`)) continue;
         const suffix = variant.modelId.slice(base.value.length + 1);
-        if (!knownEffortIds.has(suffix)) continue;
-        if (!matchedEfforts.some((item) => item.id === suffix)) {
-          matchedEfforts.push({ id: suffix, label: effortLabels.get(suffix) ?? suffix });
-        }
+        if (!knownEffortIds.has(suffix) || matchedEfforts.some((item) => item.id === suffix))
+          continue;
+        matchedEfforts.push({ id: suffix, label: effortLabels.get(suffix) ?? suffix });
       }
-      /** 若服务端仅通过标准 ACP configOptions（不含扁平 models 列表）返回配置，回退使用 thought_level 选项。 */
-      if (!matchedEfforts.length && !hasAnyFlatEffortVariants && thoughtOptions.length) {
-        for (const item of thoughtOptions) {
-          if (!matchedEfforts.some((existing) => existing.id === item.value)) {
-            matchedEfforts.push({ id: item.value, label: item.name || item.value });
-          }
-        }
-      }
-      const orderedEfforts = matchedEfforts.sort((a, b) => {
-        const ai = knownEfforts.findIndex((item) => item.id === a.id);
-        const bi = knownEfforts.findIndex((item) => item.id === b.id);
-        return (ai < 0 ? 99 : ai) - (bi < 0 ? 99 : bi);
-      });
-      const currentEffortFromModel = currentModelId?.startsWith(`${base.value}-`)
-        ? currentModelId.slice(base.value.length + 1)
-        : undefined;
-      const currentEffort =
-        currentEffortFromModel ??
-        (currentModelId === base.value ? (currentThoughtLevel ?? undefined) : undefined);
-      const defaultEffort =
-        (currentEffort && orderedEfforts.some((item) => item.id === currentEffort)
-          ? currentEffort
-          : undefined) ??
-        (currentThoughtLevel && orderedEfforts.some((item) => item.id === currentThoughtLevel)
-          ? currentThoughtLevel
-          : undefined) ??
-        (orderedEfforts.some((item) => item.id === "high") ? "high" : undefined) ??
-        orderedEfforts[0]?.id ??
-        "";
-      models.push({
-        id: base.value,
-        label: base.name || base.value,
-        reasoningEfforts: orderedEfforts,
-        defaultReasoningEffort: defaultEffort,
-      });
     }
-  } else {
-    for (const item of availableModels) {
-      models.push({
-        id: item.modelId,
-        label: item.name || item.modelId,
-        reasoningEfforts: [],
-        defaultReasoningEffort: "",
-      });
-    }
+    const orderedEfforts = matchedEfforts.sort((a, b) => {
+      const ai = knownEfforts.findIndex((item) => item.id === a.id);
+      const bi = knownEfforts.findIndex((item) => item.id === b.id);
+      return (ai < 0 ? 99 : ai) - (bi < 0 ? 99 : bi);
+    });
+    const defaultEffort =
+      (currentThoughtLevel && orderedEfforts.some((item) => item.id === currentThoughtLevel)
+        ? currentThoughtLevel
+        : undefined) ??
+      (orderedEfforts.some((item) => item.id === "high") ? "high" : undefined) ??
+      orderedEfforts[0]?.id ??
+      "";
+    models.push({
+      id: base.value,
+      label: base.name,
+      reasoningEfforts: orderedEfforts,
+      defaultReasoningEffort: defaultEffort,
+    });
   }
 
   return {
@@ -368,31 +320,6 @@ function parseAgyUsageJson(stdout: string) {
     }
     throw new Error("Invalid usage JSON.");
   }
-}
-
-/** 将用户选择的模型与推理档位映射为 ACP modelId 或配置项。 */
-function resolveModelConfig(
-  selection: { model: string | null; reasoningEffort: string | null },
-  catalog?: ModelCatalog,
-): { modelId?: string; configModel?: string; configEffort?: string } {
-  const { model, reasoningEffort } = selection;
-  if (!model && !reasoningEffort) return {};
-  const availableIds = new Set(catalog?.availableModels.map((item) => item.modelId) ?? []);
-  if (model && reasoningEffort) {
-    const combined = `${model}-${reasoningEffort}`;
-    if (availableIds.has(combined)) return { modelId: combined };
-    return { configModel: model, configEffort: reasoningEffort };
-  }
-  if (model) {
-    if (availableIds.has(model)) return { modelId: model };
-    const matched = catalog?.models.find((item) => item.id === model);
-    if (matched?.defaultReasoningEffort) {
-      const combined = `${model}-${matched.defaultReasoningEffort}`;
-      if (availableIds.has(combined)) return { modelId: combined };
-    }
-    return { configModel: model };
-  }
-  return reasoningEffort ? { configEffort: reasoningEffort } : {};
 }
 
 /** 规范化单行会话标题，避免换行撑乱 Telegram 按钮。 */
@@ -470,23 +397,20 @@ export async function createAgyAgent(command = "agy"): Promise<Agent> {
     isNewSession = false,
   ): ModelCatalog | undefined {
     const modeOption = meta.configOptions?.find((item) => item.id === "mode");
-    const reportedModes = meta.modes?.availableModes.length
-      ? meta.modes.availableModes
-      : extractSelectOptions(modeOption?.options).map((item) => ({
-          id: item.value,
-          label: formatModeLabel(item.value, item.name),
-        }));
+    const reportedModes = extractSelectOptions(modeOption?.options).map((item) => ({
+      id: item.value,
+      label: formatModeLabel(item.value, item.name),
+    }));
     if (reportedModes.length) {
       cachedModes = reportedModes;
     }
-    const reportedModeId = meta.modes?.currentModeId ?? modeOption?.currentValue ?? null;
+    const reportedModeId = modeOption?.currentValue;
     if (reportedModeId && (isNewSession || !cachedDefaultModeId)) {
       cachedDefaultModeId = reportedModeId;
     }
 
     const parsed = parseModelCatalog(meta);
-    const hasModels = parsed.models.length > 0 || parsed.availableModels.length > 0;
-    if (hasModels) {
+    if (parsed.models.length) {
       cachedCatalog = {
         ...parsed,
         tierName: parsed.tierName ?? cachedCatalog?.tierName ?? null,
@@ -754,60 +678,26 @@ export async function createAgyAgent(command = "agy"): Promise<Agent> {
     }
   }
 
-  /** 将模型与推理档位应用到指定 ACP 会话；若服务端移除旧版 session/set_model 则自动降级为 session/set_config_option。 */
+  /** 先设置模型，再应用该模型的推理档位。 */
   async function applyModelSelection(
     rpc: AgyRpc,
     sessionId: string,
     selection: { model: string | null; reasoningEffort: string | null },
     signal: AbortSignal,
-    catalog?: ModelCatalog,
   ) {
-    const resolved = resolveModelConfig(selection, catalog);
-    if (resolved.modelId) {
-      try {
-        await controlRequest(
-          rpc,
-          "session/set_model",
-          { sessionId, modelId: resolved.modelId },
-          signal,
-        );
-        return;
-      } catch (error) {
-        if (!(error instanceof JSONRPCErrorException && error.code === -32601)) {
-          throw error;
-        }
-        if (selection.model) {
-          await controlRequest(
-            rpc,
-            "session/set_config_option",
-            { sessionId, configId: "model", value: selection.model },
-            signal,
-          );
-        }
-        if (selection.reasoningEffort) {
-          await controlRequest(
-            rpc,
-            "session/set_config_option",
-            { sessionId, configId: "thought_level", value: selection.reasoningEffort },
-            signal,
-          );
-        }
-        return;
-      }
-    }
-    if (resolved.configModel) {
+    if (selection.model) {
       await controlRequest(
         rpc,
         "session/set_config_option",
-        { sessionId, configId: "model", value: resolved.configModel },
+        { sessionId, configId: "model", value: selection.model },
         signal,
       );
     }
-    if (resolved.configEffort) {
+    if (selection.reasoningEffort) {
       await controlRequest(
         rpc,
         "session/set_config_option",
-        { sessionId, configId: "thought_level", value: resolved.configEffort },
+        { sessionId, configId: "thought_level", value: selection.reasoningEffort },
         signal,
       );
     }
@@ -993,13 +883,13 @@ export async function createAgyAgent(command = "agy"): Promise<Agent> {
           );
         }
         const created = await createSessionOnRpc(rpc, input.cwd, signal);
-        const catalog = updateCachedCatalog(created, true);
+        updateCachedCatalog(created, true);
         try {
           if (explicitModeId) {
             await controlRequest(
               rpc,
-              "session/set_mode",
-              { sessionId: created.sessionId, modeId: explicitModeId },
+              "session/set_config_option",
+              { sessionId: created.sessionId, configId: "mode", value: explicitModeId },
               signal,
             );
           }
@@ -1009,7 +899,6 @@ export async function createAgyAgent(command = "agy"): Promise<Agent> {
               created.sessionId,
               { model: input.model, reasoningEffort: null },
               signal,
-              catalog,
             );
           }
         } catch (error) {
@@ -1535,8 +1424,8 @@ export async function createAgyAgent(command = "agy"): Promise<Agent> {
           await withOpenSessionRetry(() =>
             controlRequest(
               activeRpcForMode,
-              "session/set_mode",
-              { sessionId: activeSessionIdForMode, modeId: explicitModeId },
+              "session/set_config_option",
+              { sessionId: activeSessionIdForMode, configId: "mode", value: explicitModeId },
               controller.signal,
             ),
           );
@@ -1554,7 +1443,6 @@ export async function createAgyAgent(command = "agy"): Promise<Agent> {
                 reasoningEffort: input.reasoningEffort ?? null,
               },
               controller.signal,
-              cachedCatalog,
             ),
           );
         }

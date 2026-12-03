@@ -30,7 +30,7 @@
 ### 1. 准备环境
 
 - **Node.js ≥ 24.5.0**。
-- **已安装的编程 Agent CLI**（在运行 Tellrun 的同一系统用户下安装并完成登录，确认可在终端正常使用）：
+- **最新稳定版编程 Agent CLI**（在运行 Tellrun 的同一系统用户下安装并完成登录，确认可在终端正常使用）：
   - **[Codex CLI](https://github.com/openai/codex)**（`codex`）
   - **[Antigravity CLI](https://antigravity.google/)**（`agy`）
 

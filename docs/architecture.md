@@ -82,7 +82,8 @@ Codex app-server 提供线程、轮次、执行事件与审批交互；官方把
 | 开发运行       | tsx                  | 4.23.15               | 本地监听与调试；生产用 tsc 构建产物                                |
 | 测试           | 暂不引入             | 未安装                | 使用静态检查、类型检查、编译与临时目录运行校验，不新增测试代码     |
 | 格式与静态检查 | @biomejs/biome       | 2.6.3                 | 保持一套格式化与 lint 工具                                         |
-| Codex          | Codex CLI            | 本机检测到 0.165.0    | 目标 Linux 验证后固定；生成对应协议类型                            |
+| Codex          | Codex CLI            | 0.173.0              | 使用最新稳定版；以发布版的协议定义校验应用消费的字段                |
+| Antigravity    | Antigravity CLI      | 1.5.22               | 使用最新稳定版；通过 ACP 会话配置设置权限、模型和推理档位           |
 
 Node.js 24 当前列为 LTS；grammY 提供 Node.js / TypeScript 开发路径。auto-retry 的 `maxDelaySeconds` 限制 Telegram 返回的 `retry_after`，不代表所有请求的总超时。当前安装版本的网络错误重试不消耗 `maxRetryAttempts`，因此显式启用 `rethrowHttpErrors`，并为整次调用设置可取消的截止时间。[Node.js](https://nodejs.org/en/download)、[grammY](https://grammy.dev/guide/getting-started)、[auto-retry](https://grammy.dev/plugins/auto-retry)
 
@@ -217,7 +218,7 @@ Telegram 通过 `Pick<CoreState, ...>` 只访问入站确认、回复领取与�
 
 附件准备复用 Telegram 连接的代理，通过 getFile 获取临时下载路径；链接和 Token 不进入任务状态、Agent 输入或日志。下载总时限为 60 秒，声明大小、响应长度和实际流量均受 20 MB 上限约束。文件名移除路径与控制字符，每个附件写入独立目录下的文件；完整下载刷盘后才公开路径，失败或取消时删除未完成文件。常见图片按文件头识别，通过 localImage 传入 turn/start 或 turn/steer；其他文件以本地路径连同说明提供给 Codex。任务结束会取消尚未完成的补充附件准备，避免迟到下载提交到下一任务。[Codex 图片输入](https://learn.chatgpt.com/docs/app-server#turns)、[Telegram 文件下载](https://core.telegram.org/bots/api#getfile)
 
-出站图片使用 Codex 0.165.0 的 `imageGeneration` 条目：仅在 `item/completed` 且 `status` 为 `completed` 时读取绝对路径 `savedPath`，并按路径去重；`imageView`、输入图片和失败生成不会自动回传。图片已生成却没有本地路径时明确提示；不从普通文本或工具日志中猜测附件路径。[官方图片条目定义](https://github.com/openai/codex/blob/rust-v0.165.0/codex-rs/app-server-protocol/schema/typescript/ImageGenerationItem.ts)
+出站图片使用 Codex 的 `imageGeneration` 条目：仅在 `item/completed` 且 `status` 为 `completed` 时读取绝对路径 `savedPath`，并按路径去重；`imageView`、输入图片和失败生成不会自动回传。图片已生成却没有本地路径时明确提示；不从普通文本或工具日志中猜测附件路径。[Codex 0.173.0 图片条目定义](https://github.com/openai/codex/blob/rust-v0.173.0/codex-rs/app-server-protocol/schema/typescript/ImageGenerationItem.ts)
 
 ## 会话与数据模型
 
@@ -258,7 +259,7 @@ Croner 只用于解析与计算：使用 `mode: "5-part"`、保存的 `timezone`
 
 ## Codex 协议与生命周期
 
-每次任务连接 `CODEX_HOME`（默认 `~/.codex`）下的 `app-server-control/app-server-control.sock`，通过 ws 建立 Unix socket 上的 WebSocket 连接，握手最多等待 5 秒。连接失败时调用 Codex 0.165.0 的 `app-server daemon bootstrap`，由系统管理独立后台，再尝试连接一次。bootstrap 最多等待 30 秒，可随 Tellrun 退出取消；失败时明确提示，不回退到随 Tellrun 服务一起退出的子进程。WebSocket 一帧一条 RPC 消息，省略 `jsonrpc` 字段。[传输协议](https://learn.chatgpt.com/docs/app-server#protocol)
+每次任务连接 `CODEX_HOME`（默认 `~/.codex`）下的 `app-server-control/app-server-control.sock`，通过 ws 建立 Unix socket 上的 WebSocket 连接，握手最多等待 5 秒。连接失败时调用 `app-server daemon bootstrap`，由系统管理独立后台，再尝试连接一次。bootstrap 最多等待 30 秒，可随 Tellrun 退出取消；失败时明确提示，不回退到随 Tellrun 服务一起退出的子进程。WebSocket 一帧一条 RPC 消息，省略 `jsonrpc` 字段。[传输协议](https://learn.chatgpt.com/docs/app-server#protocol)
 
 每个连接先发送 `initialize` 并等待响应，再发送 `initialized` 通知，之后才能创建或恢复 thread；空闲时的普通消息启动 turn，执行中的补充消息使用 turn/steer，并传入当前 threadId 与 expectedTurnId、校验返回的 turnId；中断通过 turn/interrupt 请求。只根据 turn/completed 的实际状态判定完成、失败或中断。请求超时、进程退出和没有收到事件，都不等价于成功。[协议与生命周期](https://learn.chatgpt.com/docs/app-server)
 
@@ -268,7 +269,7 @@ Croner 只用于解析与计算：使用 `mode: "5-part"`、保存的 `timezone`
 
 Codex 后台会在最后一个订阅者断开且会话无活动 30 分钟后才卸载，因此客户端关闭后仍可能持有空闲会话的写锁。Tellrun 复用该后台连接；恢复前通过 `thread/read` 检查状态，恢复后再次确认空闲，再提交任务。对其他进程仍持有写锁的情况保留原 thread ID 并提示连接问题，不自动创建新会话或重跑任务，不转发原始错误内容。[会话卸载规则](https://learn.chatgpt.com/docs/app-server#unsubscribe-from-a-loaded-thread)
 
-RPC 和待响应请求按每次连接隔离，thread ID 与已确认的 turn ID 随任务状态保存。新任务在 turn/start 响应前暂存事件；重启恢复通过 thread/resume 订阅原会话，不覆盖权限，也不发送 turn/start。随后按 thread/turns/list 分页读取完整轮次，匹配保存的 turn ID，补回离线输出并继续实时跟踪；已结束的轮次直接保存原结果。回复与计划的缓冲增量不重复拼接，重复开始事件不清空快照正文，仍处理服务端重发的交互与终态。其他会话或轮次的事件不能改变归属。服务退出只关闭自己的连接，run 返回 undefined，核心层保留任务；显式停止任务才发送 turn/interrupt。协议字段由 Codex 0.165.0 的 generate-ts 输出核对，并用 Zod 校验。
+RPC 和待响应请求按每次连接隔离，thread ID 与已确认的 turn ID 随任务状态保存。新任务在 turn/start 响应前暂存事件；重启恢复通过 thread/resume 订阅原会话，不覆盖权限，也不发送 turn/start。随后按 thread/turns/list 分页读取完整轮次，匹配保存的 turn ID，补回离线输出并继续实时跟踪；已结束的轮次直接保存原结果。回复与计划的缓冲增量不重复拼接，重复开始事件不清空快照正文，仍处理服务端重发的交互与终态。其他会话或轮次的事件不能改变归属。服务退出只关闭自己的连接，run 返回 undefined，核心层保留任务；显式停止任务才发送 turn/interrupt。应用通过 Zod 校验实际使用的协议字段。
 
 | 协议工作       | 首版要求                                                                                                           |
 | -------------- | ------------------------------------------------------------------------------------------------------------------ |
@@ -287,7 +288,7 @@ Codex 模型、provider 和认证优先沿用服务用户已有配置。应用�
 
 ## 审批与补充输入
 
-已接入 Codex 的命令审批、文件审批、权限请求、requestUserInput 与 request_user_input_async。异步问题由 item/completed 的 agentMessage 携带 delivery: "async" 和 questions，不是服务端 RPC 请求。初始化声明 experimentalApi，严格使用 Codex 0.165.0 提供的 kind、availableDecisions、isBlocking、isOther 和 isSecret，不为缺失字段补值或生成审批选项。异步答案只读取数组封套，按完整的稳定问题 ID 匹配。Telegram 接收 message 和 callback_query，沿用本人私聊鉴权。
+已接入 Codex 的命令审批、文件审批、权限请求、requestUserInput 与 request_user_input_async。异步问题由 item/completed 的 agentMessage 携带 delivery: "async" 和 questions，不是服务端 RPC 请求。初始化声明 experimentalApi。命令审批优先使用服务端提供的 `availableDecisions`，字段省略时按命令或网络审批类型提供默认选项。异步答案只读取数组封套，按完整的稳定问题 ID 匹配。Telegram 接收 message 和 callback_query，沿用本人私聊鉴权。[Codex 0.173.0 审批协议](https://github.com/openai/codex/blob/rust-v0.173.0/codex-rs/app-server-protocol/src/protocol/v2/item.rs)
 
 每个待处理交互都有独立 UUID。Telegram callback_data 只携带该标识与选项索引，交互展示信息保存在状态文件；RPC 请求 ID、完整审批载荷、有效期定时器和映射只保留在当前连接，不能跨重启复用。按钮处理同时校验本人身份、聊天来源、原消息、任务、当前连接、有效期和未处理状态。审批选项保存为包含 ID 和名称的对象；恢复流程作废旧按钮，不重放批准。
 
@@ -357,7 +358,7 @@ delivery 通过 claimReply 从 outbox 领取已持久化的回复，控制回复
 
 实时预览按任务 ID 分别保存，Telegram 发送缓存同样按任务区分，按最久未发送时间轮流更新，所有任务共用每秒一次的更新频率；同名分段不会跨任务复用回执。预览、结果、交互和附件附带任务与会话标识。实时预览使用 sendRichMessage 创建普通富文本消息，再通过 editMessageText 原地更新，最多每秒一次，无变化时不请求。该方式保留输入入口，避免 Telegram 原生生成草稿在部分客户端限制发送消息和命令的问题；不再维护原生草稿接口、续期或切换逻辑。[Telegram 官方问题记录](https://bugs.telegram.org/c/62189/1)、[富文本消息](https://core.telegram.org/bots/api#sendrichmessage)、[消息编辑](https://core.telegram.org/bots/api#editmessagetext)
 
-预览文本只保留内存中的最新分段快照，首次发送成功后在任务的 previewMessages 中保存 segmentId 与 messageId，重连沿用各自的消息。分段标识来自 Codex 用户消息边界，连接器不根据 Telegram 输入或 agentMessage 数量自行切段。旧版 previewMessageId 由恢复后的第一段沿用。最终结果在 outbox 保存 taskId 与 segmentId：各分段第一条编辑对应预览，超长的剩余部分及附件按序新建；预览发送期间任务结束时，迟到回执只接回匹配分段的第一条，不能覆盖其他分段。预览被删除或无法编辑时，对应分段的最终结果另发新消息；未修改错误视为已送达。首次发送已成功但回执丢失仍可能出现重复消息，不据此重跑任务。
+预览文本只保留内存中的最新分段快照，首次发送成功后在任务的 previewMessages 中保存 segmentId 与 messageId，重连沿用各自的消息。分段标识来自 Codex 用户消息边界，连接器不根据 Telegram 输入或 agentMessage 数量自行切段。最终结果在 outbox 保存 taskId 与 segmentId：各分段第一条编辑对应预览，超长的剩余部分及附件按序新建；预览发送期间任务结束时，迟到回执只接回匹配分段的第一条，不能覆盖其他分段。预览被删除或无法编辑时，对应分段的最终结果另发新消息；未修改错误视为已送达。首次发送已成功但回执丢失仍可能出现重复消息，不据此重跑任务。
 
 预览采用 32768 的字符串长度上限，超过后保留已展示的内容，等待终态完整分段；首次输出已超限时等待最终结果。输出包括过程说明、最终回复和文件差异，差异使用 diff 代码块展示。中断中的任务不再刷新预览，已有预览随后更新为终态。预览与普通结果共用串行发送循环和请求超时，在途正式消息完成后保存编号，命令回复独立发送。永久拒绝只停止对应分段的预览，后续分段仍可展示；401 退出服务，网络错误与限流按既有规则退避。
 
@@ -416,7 +417,7 @@ macOS 的启动命令最多等待 60 秒，并核对 launchd 当前 PID 与 `~/.
 
 M1 启动 Worker 前必须取得同一状态文件对应的排他运行锁，取得锁后才进行恢复；不能把 Telegram 的 409 冲突当成编码任务互斥。锁须独立于 CLI 命令进程，使前台 run 与后台服务同样不能重复运行。
 
-当前通过原子创建 `state.json.lock/` 目录争取单实例写入权，目录内记录 PID 与随机所有权标识。正常退出仅清理自己的锁；异常退出后确认旧 PID 不存在才回收。尚未写入所有权的空锁目录保留 30 秒，避免抢占正在初始化的实例。状态加载和恢复在取得锁后进行。发送与任务领取按机器人账号和授权用户过滤。
+当前通过原子创建 `state.json.lock/` 目录争取单实例写入权，目录内记录 PID 与随机所有权标识。Linux 上另从 `/proc` 读取系统启动 ID 和进程启动时刻，以识别跨开机或同一次开机中的 PID 复用。正常退出仅清理自己的锁。尚未写入所有权的空锁目录保留 30 秒，避免抢占正在初始化的实例。状态加载和恢复在取得锁后进行。发送与任务领取按机器人账号和授权用户过滤。
 
 Codex 版本检查和 daemon bootstrap 只接收必要环境与运行时凭据，不默认继承 Telegram Token；保留 XDG_RUNTIME_DIR 与 DBUS_SESSION_BUS_ADDRESS，使启动命令能连接当前用户的服务管理器。启动时在 `PATH` 前补入当前 Node 可执行文件所在目录，使 npm 版 Codex 的启动脚本在 systemd 环境下也能找到 `node`。Tellrun 直接向 Agent 传递任务工作目录，不通过项目清单限制目录；实际文件访问仍沿用 Codex 与 OS 的权限配置。Tellrun 的 KillMode=control-group 保留，独立 Codex daemon 由自己的系统服务管理，停止消息服务不会停止编码任务。
 

@@ -30,7 +30,7 @@ From Telegram on your phone or desktop, send coding tasks, resume a session, and
 ### 1. Prerequisites
 
 - **Node.js ≥ 24.5.0**.
-- **A supported coding agent CLI** — install and sign in as the same operating system user that will run Tellrun, and confirm it works in your terminal:
+- **The latest stable release of a supported coding agent CLI**. Install and sign in as the same operating system user that will run Tellrun, and confirm it works in your terminal.
   - **[Codex CLI](https://github.com/openai/codex)** (`codex`)
   - **[Antigravity CLI](https://antigravity.google/)** (`agy`)
 

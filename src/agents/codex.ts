@@ -38,7 +38,7 @@ interface TaskRuntime {
   respond?: (id: string, answer: InteractionAnswer) => Promise<boolean>;
 }
 
-/** 由 Codex 0.165.0 的 generate-ts 核对；只校验实际消费的协议字段。 */
+/** 只校验任务执行使用的 Codex 轮次字段。 */
 const turnSchema = z.object({
   id: z.string().min(1),
   status: z.enum(["inProgress", "completed", "failed", "interrupted"]),
@@ -70,8 +70,8 @@ const sessionSchema = z
   .object({
     id: z.string().min(1),
     cwd: z.string(),
-    /** 新建会话可能省略名称，此时仍使用消息预览作为展示名称。 */
-    name: z.string().nullish(),
+    /** 未命名的线程返回 null，展示时使用消息预览。 */
+    name: z.string().nullable(),
     preview: z.string(),
     status: z.object({ type: z.string() }),
   })

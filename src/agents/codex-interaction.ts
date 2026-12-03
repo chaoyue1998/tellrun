@@ -87,7 +87,7 @@ export function parseCodexInteraction(
       })
       .parse(value);
     interaction.text = `${params.kind === "writeStdin" ? "Terminal input" : "Command"}\nDirectory: ${params.cwd ?? cwd}\n${params.command ?? "Command unavailable."}${params.reason ? `\nReason: ${params.reason}` : ""}${params.networkApprovalContext ? `\nNetwork: ${params.networkApprovalContext.protocol}://${params.networkApprovalContext.host}` : ""}${params.additionalPermissions ? `\nPermissions: ${JSON.stringify(params.additionalPermissions, null, 2)}` : ""}`;
-    /** 缺省时沿用官方客户端的默认决定；显式列表（包括空数组）始终优先。 */
+    /** 当前实验协议允许省略 availableDecisions；显式列表（包括空数组）始终优先。 */
     const decisions =
       params.availableDecisions ??
       (params.networkApprovalContext
