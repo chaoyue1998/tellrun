@@ -44,8 +44,6 @@ For a first-time install, run the following command in a terminal and follow the
 curl -fsSL https://raw.githubusercontent.com/chaoyue1998/tellrun/main/install.sh | sh
 ```
 
-If Tellrun is already installed, run the same command to upgrade to the latest version. The setup wizard loads your existing configuration. Choose `Start or restart` to run the new version as a background service.
-
 **Or with npm:**
 
 ```sh

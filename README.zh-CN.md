@@ -44,8 +44,6 @@
 curl -fsSL https://raw.githubusercontent.com/chaoyue1998/tellrun/main/install.sh | sh
 ```
 
-已安装的用户可以再次运行同一命令升级到最新版。配置向导会读取现有配置，选择 `Start or restart` 即可让后台服务加载新版本。
-
 **或通过 npm 安装：**
 
 ```sh
