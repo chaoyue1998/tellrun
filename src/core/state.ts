@@ -1,6 +1,11 @@
 import { createCrons } from "./cron.js";
 import { createMenus } from "./menus.js";
 import { activeTaskStatuses, type State } from "./schema.js";
+import {
+  formatSessionHeading,
+  isPlaceholderSessionName,
+  normalizeSessionName,
+} from "./session-label.js";
 import type {
   AgentAttachment,
   AgentInteraction,
@@ -23,8 +28,18 @@ function matchesSession(task: State["tasks"][number], channel: State["channels"]
         task.sessionGeneration === channel.sessionGeneration;
 }
 
-function taskHeading(task: State["tasks"][number], agentLabel: (agentId: string) => string) {
-  return `Task #${task.id} · ${agentLabel(task.agent)}${task.cron ? ` · Cron #${task.cron.id}` : ""}\nSession: ${task.sessionId ?? "Not started"}\nDirectory: ${task.cwd}`;
+function taskHeading(
+  task: State["tasks"][number],
+  agentLabel: (agentId: string) => string,
+  markdown = false,
+) {
+  const heading = formatSessionHeading(
+    `Task #${task.id}`,
+    agentLabel(task.agent),
+    task.sessionName,
+    markdown,
+  );
+  return task.cron ? `${heading} · Cron #${task.cron.id}` : heading;
 }
 
 export function createState(options: {
@@ -170,7 +185,7 @@ export function createState(options: {
         id: ++replyId,
         channelId,
         priority,
-        text: `${task ? `${taskHeading(task, agentLabel)}\n\n` : ""}${
+        text: `${task ? `${taskHeading(task, agentLabel, delivery.markdown)}\n\n` : ""}${
           parts.length > 1
             ? `(${index + 1}/${parts.length})\n${delivery.markdown ? "\n" : ""}${part}`
             : part
@@ -244,6 +259,7 @@ export function createState(options: {
         cwd: channel.cwd,
         agent: channel.agent,
         sessionId: channel.sessionId,
+        sessionName: channel.sessionName,
         sessionGeneration: channel.sessionGeneration,
         runId: null,
         previewMessages: [],
@@ -273,6 +289,7 @@ export function createState(options: {
           cwd: cron.cwd,
           agent: cron.agent,
           sessionId: null,
+          sessionName: undefined,
           model: cron.model,
           reasoningEffort: cron.reasoningEffort,
           permissionMode: cron.permissionMode,
@@ -301,6 +318,7 @@ export function createState(options: {
         channel.agentStates[previousAgent] = {
           cwd: channel.cwd,
           sessionId: channel.sessionId,
+          sessionName: channel.sessionName,
           permissionMode: channel.permissionMode,
           model: channel.model,
           reasoningEffort: channel.reasoningEffort,
@@ -310,6 +328,7 @@ export function createState(options: {
         channel.agent = nextAgent;
         channel.sessionGeneration += 1;
         channel.sessionId = sameCwd ? (restored?.sessionId ?? null) : null;
+        channel.sessionName = sameCwd ? restored?.sessionName : undefined;
         channel.permissionMode = sameCwd ? (restored?.permissionMode ?? null) : null;
         channel.model = sameCwd ? (restored?.model ?? null) : null;
         channel.reasoningEffort = sameCwd ? (restored?.reasoningEffort ?? null) : null;
@@ -328,15 +347,14 @@ export function createState(options: {
     update,
     switchAgent: (channelId, agentId, label, keepMessageId) => {
       const channel = state.channels.find((item) => item.id === channelId);
-      const restored =
-        channel?.agent === agentId
-          ? channel.sessionId
-          : channel?.agentStates[agentId]?.cwd === channel?.cwd
-            ? channel?.agentStates[agentId]?.sessionId
-            : null;
+      const restored = channel?.agent === agentId ? channel : channel?.agentStates[agentId];
+      const session =
+        restored?.cwd === channel?.cwd && restored?.sessionId
+          ? (restored.sessionName ?? "Selected")
+          : "New session (send a message or use /list)";
       setAgent(channelId, agentId, {
         ...(keepMessageId !== undefined ? { keepMessageId } : {}),
-        reply: `✓ Agent: ${label}\nDirectory: ${channel?.cwd ?? options.cwd}\nSession: ${restored ?? "New session (send a message or use /list)"}`,
+        reply: `✓ Agent: ${label}\nDirectory: ${channel?.cwd ?? options.cwd}\nSession: ${session}`,
       });
     },
     enqueueReply,
@@ -555,15 +573,19 @@ export function createState(options: {
     setSession(
       channelId: number,
       cwd: string,
-      sessionId: string | null,
+      session: { id: string | null; label?: string },
       reply?: string,
       expectedAgent?: string,
     ) {
       update(() => {
         const channel = state.channels.find((channel) => channel.id === channelId);
         if (channel && (expectedAgent === undefined || channel.agent === expectedAgent)) {
-          if (cwd !== channel.cwd || sessionId !== channel.sessionId)
+          if (cwd !== channel.cwd || session.id !== channel.sessionId) {
             channel.sessionGeneration += 1;
+            channel.sessionName = undefined;
+          }
+          if (session.id && session.label !== undefined)
+            channel.sessionName = normalizeSessionName(session.label);
           closeMenu(channelId, "agentMenu");
           closeMenu(channelId, "permissionMenu");
           closeMenu(channelId, "modelMenu");
@@ -574,7 +596,7 @@ export function createState(options: {
             channel.model = null;
             channel.reasoningEffort = null;
           }
-          Object.assign(channel, { cwd, sessionId });
+          Object.assign(channel, { cwd, sessionId: session.id });
           if (reply) enqueueReply(channelId, reply);
         }
       });
@@ -609,7 +631,7 @@ export function createState(options: {
             messages: messages.map((message) => ({
               ...message,
               text: message.text.trim()
-                ? `${taskHeading(task, agentLabel)}\n\n${message.text}`
+                ? `${taskHeading(task, agentLabel, true)}\n\n${message.text}`
                 : "",
               messageId: task.previewMessages.find((preview) => preview.segmentId === message.id)
                 ?.messageId,
@@ -715,14 +737,90 @@ export function createState(options: {
       });
     },
     recordSession(id: number, sessionId: string) {
+      const current = state.tasks.find(
+        (task) => task.id === id && activeTaskStatuses.has(task.status),
+      );
+      if (!current || current.sessionId === sessionId) return;
       update(() => {
         const task = state.tasks.find(
           (task) => task.id === id && activeTaskStatuses.has(task.status),
         );
-        if (!task) return;
+        if (!task || task.sessionId === sessionId) return;
         const channel = state.channels.find((channel) => channel.id === task.channelId);
-        if (channel && !task.cron && matchesSession(task, channel)) channel.sessionId = sessionId;
+        if (channel && !task.cron && matchesSession(task, channel)) {
+          channel.sessionId = sessionId;
+          channel.sessionName = undefined;
+        }
         task.sessionId = sessionId;
+        task.sessionName = undefined;
+      });
+    },
+    recordSessionName(id: number, sessionId: string, label: string) {
+      const sessionName = normalizeSessionName(label);
+      if (!sessionName || isPlaceholderSessionName(sessionName)) return;
+      const task = state.tasks.find((task) => task.id === id && task.sessionId === sessionId);
+      if (!task) return;
+      const channel = state.channels.find((channel) => channel.id === task.channelId);
+      const savedAgentState = !task.cron ? channel?.agentStates[task.agent] : undefined;
+      if (
+        task.sessionName === sessionName &&
+        (!channel ||
+          task.cron ||
+          !matchesSession(task, channel) ||
+          channel.sessionName === sessionName) &&
+        (!savedAgentState ||
+          savedAgentState.sessionId !== sessionId ||
+          savedAgentState.sessionName === sessionName)
+      )
+        return;
+      update(() => {
+        const currentTask = state.tasks.find(
+          (item) => item.id === id && item.sessionId === sessionId,
+        );
+        if (!currentTask) return;
+        currentTask.sessionName = sessionName;
+        const currentChannel = state.channels.find((item) => item.id === currentTask.channelId);
+        if (currentChannel && !currentTask.cron) {
+          if (matchesSession(currentTask, currentChannel)) currentChannel.sessionName = sessionName;
+          const saved = currentChannel.agentStates[currentTask.agent];
+          if (saved && saved.sessionId === sessionId) saved.sessionName = sessionName;
+        }
+      });
+    },
+    syncSessionName(channelId: number, agent: string, sessionId: string, label: string) {
+      const sessionName = normalizeSessionName(label);
+      if (!sessionName || isPlaceholderSessionName(sessionName)) return;
+      const channel = state.channels.find((item) => item.id === channelId);
+      if (!channel) return;
+      const updateChannel =
+        channel.agent === agent &&
+        channel.sessionId === sessionId &&
+        channel.sessionName !== sessionName;
+      const savedAgentState = channel.agentStates[agent];
+      const updateSavedAgent = Boolean(
+        savedAgentState &&
+          savedAgentState.sessionId === sessionId &&
+          savedAgentState.sessionName !== sessionName,
+      );
+      const updateTasks = state.tasks.some(
+        (task) =>
+          task.channelId === channelId &&
+          task.agent === agent &&
+          task.sessionId === sessionId &&
+          task.sessionName !== sessionName,
+      );
+      if (!updateChannel && !updateSavedAgent && !updateTasks) return;
+      update(() => {
+        const currentChannel = state.channels.find((item) => item.id === channelId);
+        if (!currentChannel) return;
+        if (currentChannel.agent === agent && currentChannel.sessionId === sessionId)
+          currentChannel.sessionName = sessionName;
+        const saved = currentChannel.agentStates[agent];
+        if (saved && saved.sessionId === sessionId) saved.sessionName = sessionName;
+        for (const task of state.tasks) {
+          if (task.channelId === channelId && task.agent === agent && task.sessionId === sessionId)
+            task.sessionName = sessionName;
+        }
       });
     },
     markRunning(id: number, runId: string) {
@@ -966,7 +1064,11 @@ export function createState(options: {
           update(() => closeMenu(channel.id, "cwdMenu"));
       }
       for (const reply of state.outbox) {
-        if (reply.priority !== (kind === "priority")) continue;
+        if (
+          reply.priority !== (kind === "priority") ||
+          Boolean(reply.attachment) !== (kind === "attachment")
+        )
+          continue;
         const interaction = state.interactions.find((item) => item.id === reply.interactionId);
         if (
           reply.interactionId &&
@@ -985,7 +1087,6 @@ export function createState(options: {
         ) {
           if (
             reply.retryAt > Date.now() ||
-            Boolean(reply.attachment) !== (kind === "attachment") ||
             (reply.afterId !== undefined &&
               (delivering.has(reply.afterId) ||
                 state.outbox.some((item) => item.id === reply.afterId))) ||

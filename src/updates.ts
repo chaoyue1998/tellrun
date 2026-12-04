@@ -19,8 +19,8 @@ const releaseVersion = z
 const requestTimeoutMs = 3_000;
 const responseLimitBytes = 16_384;
 
-function isNewerRelease(latest: string) {
-  const [current, prerelease] = (tellrunVersion.split("+")[0] ?? "").split("-");
+function isNewerRelease(latest: string, currentVersion = tellrunVersion) {
+  const [current, prerelease] = (currentVersion.split("+")[0] ?? "").split("-");
   const installed = releaseVersion.parse(current).split(".").map(BigInt);
   const published = releaseVersion.parse(latest).split(".").map(BigInt);
   for (const [index, part] of published.entries()) {
@@ -149,7 +149,7 @@ export function createUpdateChecker(
         AbortSignal.any([signal, AbortSignal.timeout(requestTimeoutMs)]),
       );
       if (signal.aborted) return undefined;
-      return { latest, available: isNewerRelease(latest) };
+      return { latest, available: isNewerRelease(latest, currentVersion) };
     } catch {
       return undefined;
     }

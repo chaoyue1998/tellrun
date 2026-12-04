@@ -45,6 +45,7 @@ const listMenuSchema = menuSchema.extend({
 const agentSelectionSchema = z.strictObject({
   cwd: z.string().min(1),
   sessionId: z.string().nullable(),
+  sessionName: z.string().min(1).optional(),
   permissionMode: z.string().min(1).nullable(),
   model: z.string().min(1).nullable(),
   reasoningEffort: z.string().min(1).nullable(),
@@ -64,6 +65,7 @@ export const stateSchema = z
         agentStates: z.record(z.string().min(1), agentSelectionSchema),
         agentMenu: menuSchema.nullable(),
         sessionId: z.string().nullable(),
+        sessionName: z.string().min(1).optional(),
         sessionGeneration: nonnegativeInteger,
         sessionMenu: listMenuSchema
           .extend({
@@ -135,6 +137,7 @@ export const stateSchema = z
         cwd: z.string(),
         agent: z.string().min(1),
         sessionId: z.string().nullable(),
+        sessionName: z.string().min(1).optional(),
         sessionGeneration: nonnegativeInteger,
         runId: z.string().min(1).nullable(),
         previewMessages: z.array(z.strictObject({ segmentId: z.string().min(1), messageId: id })),

@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 import { JSONRPCErrorException } from "json-rpc-2.0";
 import WebSocket from "ws";
 import { z } from "zod";
+import { normalizeSessionName } from "../core/session-label.js";
 import type {
   Agent,
   AgentAttachment,
@@ -76,7 +77,7 @@ const sessionSchema = z
     return {
       id: thread.id,
       cwd: thread.cwd,
-      label: label.replace(/\s+/gu, " ").slice(0, 120),
+      label: normalizeSessionName(label) ?? "Untitled session",
       status: thread.status.type,
     };
   });
@@ -503,11 +504,12 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
         );
         if (thread.cwd !== input.cwd || thread.status !== "idle")
           throw new Error("Unexpected new session.");
+        const name = normalizeSessionName(input.name) ?? defaultSessionName;
         await rpc.request("thread/name/set", {
           threadId: thread.id,
-          name: input.name.trim() || defaultSessionName,
+          name,
         });
-        return { id: thread.id, label: input.name.trim() || defaultSessionName };
+        return { id: thread.id, label: name };
       }).catch(() => {
         throw new AgentError(
           unavailableReason ??
@@ -1346,6 +1348,7 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
                 await request("thread/turns/list", {
                   threadId: sessionId,
                   limit: 1,
+                  sortDirection: "desc",
                   itemsView: "full",
                   ...(cursor ? { cursor } : {}),
                 }),

@@ -55,7 +55,8 @@ export interface AgyApprovalResponse {
 }
 
 function truncateText(text: string, limit = 2_000) {
-  return text.length > limit ? `${text.slice(0, limit)}\n…(truncated)` : text;
+  const chars = [...text];
+  return chars.length > limit ? `${chars.slice(0, limit).join("")}\n…(truncated)` : text;
 }
 
 function formatToolDetails(

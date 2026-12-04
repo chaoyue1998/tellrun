@@ -8,8 +8,12 @@ import { AttachmentError, maxAttachmentBytes } from "../core/attachments.js";
 import type { Attachment, AttachmentLoader } from "../core/types.js";
 
 function safeFilename(name: string) {
-  let filename = basename(name.replaceAll("\\", "/")).replace(/\p{Cc}/gu, "_");
-  while (Buffer.byteLength(filename) > 180) filename = filename.slice(0, -1);
+  const chars = [...basename(name.replaceAll("\\", "/")).replace(/\p{Cc}/gu, "_")];
+  let filename = chars.join("");
+  while (Buffer.byteLength(filename) > 180) {
+    chars.pop();
+    filename = chars.join("");
+  }
   return !filename || filename === "." || filename === ".." ? "attachment" : filename;
 }
 

@@ -4,6 +4,7 @@ import { isAbsolute } from "node:path";
 import { promisify } from "node:util";
 import { JSONRPCErrorException } from "json-rpc-2.0";
 import { z } from "zod";
+import { normalizeSessionName } from "../core/session-label.js";
 import type {
   Agent,
   AgentAttachment,
@@ -309,8 +310,9 @@ function parseAgyUsageJson(stdout: string) {
 }
 
 function formatSessionLabel(title: string | null | undefined, fallback = "Untitled session") {
-  const value = title?.trim() || fallback;
-  return value.replace(/\s+/gu, " ").slice(0, 120);
+  return (
+    normalizeSessionName(title ?? undefined) ?? normalizeSessionName(fallback) ?? "Untitled session"
+  );
 }
 
 export async function createAgyAgent(command = "agy"): Promise<Agent> {

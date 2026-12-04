@@ -3,10 +3,16 @@ import { isAbsolute } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import type { UpdateChecker } from "../updates.js";
 import { AttachmentError, maxAttachmentBytes } from "./attachments.js";
+import {
+  formatSessionHeading,
+  isPlaceholderSessionName,
+  normalizeSessionName,
+} from "./session-label.js";
 import type { CoreState } from "./state.js";
 import type {
   Agent,
   AgentAttachment,
+  AgentModelSelection,
   AgentOption,
   AgentRegistry,
   AgentSessionHistory,
@@ -17,6 +23,55 @@ import type {
   IncomingMessage,
 } from "./types.js";
 import { AgentError, listPageSize } from "./types.js";
+
+type DescribedModel = Awaited<ReturnType<Agent["describeModel"]>>;
+
+async function describeModel(
+  agent: Agent,
+  selection: AgentModelSelection & { cwd: string },
+  signal: AbortSignal,
+): Promise<DescribedModel | undefined> {
+  try {
+    return await agent.describeModel(selection.cwd, selection, signal);
+  } catch {
+    return selection.model
+      ? {
+          id: selection.model,
+          label: selection.model,
+          reasoningEffort: selection.reasoningEffort,
+        }
+      : undefined;
+  }
+}
+
+function formatModel(model: DescribedModel | undefined) {
+  if (!model) return "Unavailable (check /model)";
+  return model.reasoningEffort ? `${model.label} · ${model.reasoningEffort}` : model.label;
+}
+
+function formatPermissions(agent: Agent, mode: string | null, sessionId: string | null) {
+  return (
+    agent.permissionModes.find((option) => option.id === mode)?.label ??
+    mode ??
+    (sessionId ? "Session default" : (agent.permissionModes[0]?.label ?? "Not set"))
+  );
+}
+
+function formatSessionSummary(
+  agent: Agent,
+  selection: { cwd: string; sessionId: string | null; permissionMode: string | null },
+  sessionName: string,
+  model: DescribedModel | undefined,
+) {
+  return [
+    `Session name: ${normalizeSessionName(sessionName) ?? sessionName}`,
+    `Directory: ${selection.cwd}`,
+    `Agent: ${agent.name}`,
+    `Model: ${formatModel(model)}`,
+    `Permissions: ${formatPermissions(agent, selection.permissionMode, selection.sessionId)}`,
+    `Session ID: ${selection.sessionId ?? "Not started"}`,
+  ].join("\n");
+}
 
 function formatResetTime(resetsAt: number, now = Date.now()) {
   const diffMins = Math.max(0, Math.round((resetsAt - now) / 60_000));
@@ -83,7 +138,8 @@ export function createRelayService(options: {
     { agent: Agent; preparation: AbortController; promise: Promise<void> }
   >();
   const modelLoading = new AbortController();
-  const controlQueries: Promise<void>[] = [];
+  const controlQueries = new Set<Promise<void>>();
+  let controlFailure: { error: unknown } | undefined;
   const changingSessions = new Set<number>();
   const statuses = {
     queued: "Queued",
@@ -170,6 +226,20 @@ export function createRelayService(options: {
       }
     }
     let finished = false;
+    let currentSessionId = task.sessionId;
+    let currentSessionName = task.sessionName;
+    async function refreshSessionName(sessionId: string, timeoutMs: number) {
+      const signal = AbortSignal.any([modelLoading.signal, AbortSignal.timeout(timeoutMs)]);
+      let label: string;
+      try {
+        ({ label } = await taskAgent.readSession(task.cwd, sessionId, signal));
+      } catch {
+        return;
+      }
+      if (signal.aborted || isPlaceholderSessionName(label)) return;
+      currentSessionName = normalizeSessionName(label);
+      options.state.recordSessionName(task.id, sessionId, label);
+    }
     const running = taskAgent
       .run({
         taskId: task.id,
@@ -181,7 +251,13 @@ export function createRelayService(options: {
         permissionMode: task.permissionMode,
         model: task.model,
         reasoningEffort: task.reasoningEffort,
-        onSession: (id) => options.state.recordSession(task.id, id),
+        onSession: (id) => {
+          const existingSession = task.sessionId === id;
+          currentSessionId = id;
+          if (!existingSession) currentSessionName = undefined;
+          options.state.recordSession(task.id, id);
+          if (existingSession) void refreshSessionName(id, 5_000).catch(() => {});
+        },
         onStarted: (runId) => {
           options.state.markRunning(task.id, runId);
           if (
@@ -238,7 +314,11 @@ export function createRelayService(options: {
     })();
     try {
       const [result] = await Promise.all([running, steering, answering]);
-      if (result) options.state.finishTask(task.id, result);
+      if (result) {
+        if (!stopping && currentSessionId && isPlaceholderSessionName(currentSessionName))
+          await refreshSessionName(currentSessionId, 3_000);
+        options.state.finishTask(task.id, result);
+      }
     } catch (error) {
       taskAgent.disconnect(task.id);
       await Promise.allSettled([running, steering, answering]);
@@ -340,7 +420,7 @@ export function createRelayService(options: {
             options.state.setSession(
               channel.id,
               cwd,
-              cwd === channel.cwd ? channel.sessionId : null,
+              { id: cwd === channel.cwd ? channel.sessionId : null },
               content.type === "cwd"
                 ? `Directory: ${cwd}\nSend a task to ${currentAgent.name}.`
                 : undefined,
@@ -359,6 +439,7 @@ export function createRelayService(options: {
           controlQuery = async () => {
             changingSessions.add(channel.id);
             let session: AgentOption;
+            let model: DescribedModel | undefined;
             try {
               session =
                 content.type === "command"
@@ -372,6 +453,8 @@ export function createRelayService(options: {
                       modelLoading.signal,
                     )
                   : await queryAgent.readSession(snapshot.cwd, content.id, modelLoading.signal);
+              if (content.type === "command" && !stopping)
+                model = await describeModel(queryAgent, snapshot, modelLoading.signal);
             } catch (error) {
               if (!stopping)
                 options.state.reply(
@@ -384,14 +467,17 @@ export function createRelayService(options: {
             } finally {
               changingSessions.delete(channel.id);
             }
-            if (!stopping)
-              options.state.setSession(
-                snapshot.id,
-                snapshot.cwd,
-                session.id,
-                `${content.type === "command" ? "New session" : "Switched session"} (${queryAgent.name}): ${session.label}\nID: ${session.id}\nDirectory: ${snapshot.cwd}`,
-                snapshot.agent,
-              );
+            if (stopping) return;
+            const reply =
+              content.type === "command"
+                ? `✓ New session\n\n${formatSessionSummary(
+                    queryAgent,
+                    { ...snapshot, sessionId: session.id },
+                    session.label,
+                    model,
+                  )}`
+                : `Switched session (${queryAgent.name}): ${session.label}\nDirectory: ${snapshot.cwd}`;
+            options.state.setSession(snapshot.id, snapshot.cwd, session, reply, snapshot.agent);
           };
           return;
         }
@@ -424,14 +510,14 @@ export function createRelayService(options: {
                   .map((item) => `${item.id} (${item.label})`)
                   .join(", ")}\nUse /agent to choose with buttons.`;
               }
-              const restoredSession =
-                matched.id === channel.agent
-                  ? channel.sessionId
-                  : channel.agentStates[matched.id]?.cwd === channel.cwd
-                    ? channel.agentStates[matched.id]?.sessionId
-                    : null;
+              const restored =
+                matched.id === channel.agent ? channel : channel.agentStates[matched.id];
+              const session =
+                restored?.cwd === channel.cwd && restored.sessionId
+                  ? (restored.sessionName ?? "Selected")
+                  : "New session (send a message or use /list)";
               options.state.setAgent(channel.id, matched.id);
-              return `Agent: ${matched.label}\nDirectory: ${channel.cwd}\nSession: ${restoredSession ?? "New session (send a message or use /list)"}`;
+              return `Agent: ${matched.label}\nDirectory: ${channel.cwd}\nSession: ${session}`;
             }
             case "cron":
               return options.state.handleCron(channel.id, message.content.args);
@@ -446,40 +532,22 @@ export function createRelayService(options: {
               const snapshot = structuredClone(channel);
               const statusAgent = options.agents.resolve(snapshot.agent);
               controlQuery = async () => {
-                const describe = async (
-                  targetAgent: Agent,
-                  selection: Pick<typeof snapshot, "cwd" | "model" | "reasoningEffort">,
-                ) => {
-                  try {
-                    return await targetAgent.describeModel(
-                      selection.cwd,
-                      selection,
-                      modelLoading.signal,
-                    );
-                  } catch {
-                    return selection.model
-                      ? {
-                          id: selection.model,
-                          label: selection.model,
-                          reasoningEffort: selection.reasoningEffort,
-                        }
-                      : undefined;
-                  }
-                };
                 const describeSession = async (
                   targetAgent: Agent,
-                  selection: Pick<typeof snapshot, "cwd" | "sessionId">,
+                  selection: Pick<typeof snapshot, "cwd" | "sessionId" | "sessionName">,
+                  onResolved?: (sessionId: string, label: string) => void,
                 ) => {
-                  if (!selection.sessionId) return "Not started";
+                  if (!selection.sessionId) return undefined;
                   try {
                     const session = await targetAgent.readSession(
                       selection.cwd,
                       selection.sessionId,
                       modelLoading.signal,
                     );
+                    if (!stopping) onResolved?.(selection.sessionId, session.label);
                     return session.label;
                   } catch {
-                    return "Unavailable";
+                    return selection.sessionName;
                   }
                 };
                 const taskDiffers =
@@ -488,31 +556,35 @@ export function createRelayService(options: {
                     task.reasoningEffort !== snapshot.reasoningEffort ||
                     task.cwd !== snapshot.cwd);
                 const otherTasks = tasks.filter((item) => item.id !== task?.id);
-                const [model, taskModel, update, sessionName, otherSessionNames] =
+                const [model, taskModel, update, resolvedSessionName, otherSessionNames] =
                   await Promise.all([
-                    describe(statusAgent, snapshot),
-                    taskDiffers ? describe(statusAgent, task) : undefined,
+                    describeModel(statusAgent, snapshot, modelLoading.signal),
+                    taskDiffers ? describeModel(statusAgent, task, modelLoading.signal) : undefined,
                     options.updates.check(modelLoading.signal),
-                    describeSession(statusAgent, snapshot),
+                    describeSession(statusAgent, snapshot, (sessionId, label) =>
+                      options.state.syncSessionName(snapshot.id, snapshot.agent, sessionId, label),
+                    ),
                     Promise.all(
                       otherTasks.map((item) =>
-                        describeSession(options.agents.resolve(item.agent), item),
+                        describeSession(
+                          options.agents.resolve(item.agent),
+                          item,
+                          (sessionId, label) =>
+                            options.state.recordSessionName(item.id, sessionId, label),
+                        ),
                       ),
                     ),
                   ]);
                 if (stopping) return;
+                const sessionName = snapshot.sessionId
+                  ? (resolvedSessionName ?? "Unavailable")
+                  : "Not started";
                 const showTaskModel =
                   taskDiffers &&
                   (!model ||
                     !taskModel ||
                     model.id !== taskModel.id ||
                     model.reasoningEffort !== taskModel.reasoningEffort);
-                const formatModel = (value: typeof model) =>
-                  value
-                    ? value.reasoningEffort
-                      ? `${value.label} · ${value.reasoningEffort}`
-                      : value.label
-                    : "Unavailable (check /model)";
                 const versionSuffix = !update
                   ? " (update check unavailable; check network or proxy)"
                   : update.available
@@ -522,10 +594,17 @@ export function createRelayService(options: {
                 const otherTaskDetails = otherTasks
                   .map((item, index) => {
                     const itemAgent = options.agents.resolve(item.agent);
+                    const heading = [
+                      `Other task: #${item.id}`,
+                      itemAgent.name,
+                      statuses[item.status],
+                      otherSessionNames[index],
+                      item.cron ? `Cron #${item.cron.id}` : undefined,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ");
                     return [
-                      `Other task: #${item.id} · ${itemAgent.name} · ${statuses[item.status]}${item.cron ? ` · Cron #${item.cron.id}` : ""}`,
-                      `Other task session: ${item.sessionId ?? "Not started"}`,
-                      `Other task session name: ${otherSessionNames[index]}`,
+                      heading,
                       `Other task directory: ${item.cwd}`,
                       item.channelId !== snapshot.id ? "Other task is in another chat." : undefined,
                       item.interactions.length
@@ -536,36 +615,28 @@ export function createRelayService(options: {
                       .join("\n");
                   })
                   .join("\n\n");
-                const formatPermissions = (mode: string | null, hasSession: boolean) =>
-                  statusAgent.permissionModes.find((option) => option.id === mode)?.label ??
-                  mode ??
-                  (hasSession
-                    ? "Session default"
-                    : (statusAgent.permissionModes[0]?.label ?? "Not set"));
                 const configuredList = options.agents.list();
                 options.state.reply(
                   snapshot.id,
                   [
+                    formatSessionSummary(statusAgent, snapshot, sessionName, model),
+                    "",
                     "Service: connected",
                     `Tellrun: ${options.updates.version}${versionSuffix}`,
-                    `Agent: ${statusAgent.name} (${statusAgent.version})`,
+                    `Agent version: ${statusAgent.version}`,
                     configuredList.length > 1
                       ? `Available agents: ${configuredList.map((item) => item.label).join(", ")} (switch with /agent)`
                       : undefined,
                     statusAgent.unavailableReason,
-                    `Directory: ${snapshot.cwd}`,
-                    `Session: ${snapshot.sessionId ?? "Not started"}`,
-                    `Session name: ${sessionName}`,
-                    `Model: ${formatModel(model)}`,
+                    "",
+                    `Task: ${task ? `#${task.id} ${statuses[task.status]}${task.cron ? ` · Cron #${task.cron.id}` : ""}` : "idle"}`,
                     showTaskModel ? `Task model: ${formatModel(taskModel)}` : undefined,
-                    `Permissions: ${formatPermissions(snapshot.permissionMode, Boolean(snapshot.sessionId))}`,
                     task &&
                     (task.permissionMode !== snapshot.permissionMode ||
                       (task.permissionMode === null &&
                         Boolean(task.sessionId) !== Boolean(snapshot.sessionId)))
-                      ? `Task permissions: ${formatPermissions(task.permissionMode, Boolean(task.sessionId))}`
+                      ? `Task permissions: ${formatPermissions(statusAgent, task.permissionMode, task.sessionId)}`
                       : undefined,
-                    `Task: ${task ? `#${task.id} ${statuses[task.status]}${task.cron ? ` · Cron #${task.cron.id}` : ""}` : "idle"}`,
                     task?.interactions.length
                       ? `Task pending: ${task.interactions.map((item) => `${item.kind === "approval" ? "Approval" : "Question"}${item.blocking ? " (waiting)" : " (task running)"}`).join(", ")}`
                       : undefined,
@@ -730,25 +801,40 @@ export function createRelayService(options: {
                   if (!stopping)
                     options.state.reply(
                       snapshot.id,
-                      `#last\n\n${historyAgent.unavailableReason ?? "Cannot load session history. Try /last again or choose a session from /list."}`,
+                      `${formatSessionHeading("#last", historyAgent.name, snapshot.sessionName)}\n\n${historyAgent.unavailableReason ?? "Cannot load session history. Try /last again or choose a session from /list."}`,
                     );
                   return;
                 }
                 if (stopping) return;
-                const { results } = history;
+                const { results, session } = history;
+                options.state.syncSessionName(
+                  snapshot.id,
+                  snapshot.agent,
+                  session.id,
+                  session.label,
+                );
                 if (!results.length) {
                   options.state.reply(
                     snapshot.id,
-                    `#last\n\nNo finished results in this session.${task ? `\nCurrent task #${task.id}: ${statuses[task.status]}. Use /status to check progress.` : history.running ? `\nA turn is still running in this session. Check /status or the local ${historyAgent.name} session.` : ""}`,
+                    `${formatSessionHeading("#last", historyAgent.name, session.label)}\n\nNo finished results in this session.${task ? `\nCurrent task #${task.id}: ${statuses[task.status]}. Use /status to check progress.` : history.running ? `\nA turn is still running in this session. Check /status or the local ${historyAgent.name} session.` : ""}`,
                   );
                   return;
                 }
-                for (const [index, last] of results.toReversed().entries())
+                const heading = formatSessionHeading(
+                  "#last",
+                  historyAgent.name,
+                  session.label,
+                  true,
+                );
+                for (const last of results.toReversed()) {
+                  const status =
+                    last.status === "completed" ? "" : `\n**Status:** ${statuses[last.status]}`;
                   options.state.reply(
                     snapshot.id,
-                    `**#last ${index + 1}** · ${statuses[last.status]}\n\n**Question:**\n${last.prompt || "(No task description)"}\n\n**Reply:**\n${last.text}`,
+                    `${heading}${status}\n\n**Question:**\n${last.prompt || "(No task description)"}\n\n**Reply:**\n${last.text}`,
                     { markdown: true },
                   );
+                }
               };
               return;
             }
@@ -777,9 +863,14 @@ export function createRelayService(options: {
         options.state.createTask(channel, message.content.text, attachments);
       });
       if (controlQuery) {
-        const query = controlQuery();
-        controlQueries.push(query);
-        void query.catch(() => {});
+        const query = controlQuery()
+          .catch((error: unknown) => {
+            controlFailure ??= { error };
+          })
+          .finally(() => {
+            controlQueries.delete(query);
+          });
+        controlQueries.add(query);
       }
       if (interruptedTask !== undefined) {
         runningTasks.get(interruptedTask.id)?.preparation.abort();
@@ -792,11 +883,7 @@ export function createRelayService(options: {
     async loadModels(source: Pick<ChannelIdentity, "platform" | "accountId" | "userId">) {
       try {
         while (!stopping) {
-          const query = controlQueries.shift();
-          if (query) {
-            await query;
-            continue;
-          }
+          if (controlFailure) throw controlFailure.error;
           const menu = options.state.pendingModels(source);
           if (!menu) {
             await setTimeout(100);
@@ -813,6 +900,7 @@ export function createRelayService(options: {
         modelLoading.abort();
         await Promise.allSettled(controlQueries);
       }
+      if (controlFailure) throw controlFailure.error;
     },
     async schedule(source: Pick<ChannelIdentity, "platform" | "accountId" | "userId">) {
       if (stopping) return;

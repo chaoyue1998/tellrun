@@ -1,17 +1,28 @@
 import { execFile } from "node:child_process";
 import { homedir, userInfo } from "node:os";
-import { delimiter, dirname } from "node:path";
+import { basename, delimiter, dirname } from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
 
 let shellEnvPromise: Promise<NodeJS.ProcessEnv | null> | undefined;
 
+function quoteShellArg(value: string, shell: string) {
+  if (basename(shell) === "fish") {
+    return `'${value.replaceAll("\\", "\\\\").replaceAll("'", "\\'")}'`;
+  }
+  return `'${value.replaceAll("'", "'\\''")}'`;
+}
+
 function readUserShellEnv(): Promise<NodeJS.ProcessEnv | null> {
+  const shell = userInfo().shell || process.env.SHELL || "/bin/sh";
+  const script = "process.stdout.write(String.fromCharCode(0) + JSON.stringify(process.env))";
   shellEnvPromise ??= promisify(execFile)(
-    userInfo().shell || process.env.SHELL || "/bin/sh",
+    shell,
     [
-      "-ilc",
-      `exec '${process.execPath.replaceAll("'", "'\\''")}' -e 'process.stdout.write("\\0" + JSON.stringify(process.env))'`,
+      "-i",
+      "-l",
+      "-c",
+      `exec ${quoteShellArg(process.execPath, shell)} -e ${quoteShellArg(script, shell)}`,
     ],
     { cwd: homedir(), timeout: 10_000, killSignal: "SIGKILL", maxBuffer: 1_048_576 },
   )
