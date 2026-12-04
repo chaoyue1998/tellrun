@@ -1,11 +1,29 @@
 import { execFile } from "node:child_process";
-import { lstatSync, realpathSync } from "node:fs";
+import { lstatSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { homedir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import which from "which";
 import { appDirectory } from "./config.js";
 import { manageService } from "./service.js";
+
+const managedWrapperMarker = "# Managed by tellrun install.sh";
+
+function findManagedWrapper(packageDirectory: string) {
+  const wrapperPath = join(homedir(), ".local", "bin", "tellrun");
+  const stat = lstatSync(wrapperPath, { throwIfNoEntry: false });
+  if (!stat || stat.isSymbolicLink() || !stat.isFile() || stat.size > 4_096) return undefined;
+  try {
+    const content = readFileSync(wrapperPath, "utf8");
+    if (!content.includes(managedWrapperMarker)) return undefined;
+    const match = content.match(/^ENTRY='((?:[^']|'\\'')*)'$/m);
+    if (!match?.[1]) return undefined;
+    const entryPath = match[1].replaceAll("'\\''", "'");
+    if (realpathSync(entryPath) === join(packageDirectory, "dist", "cli.js")) return wrapperPath;
+  } catch {}
+  return undefined;
+}
 
 export async function uninstall() {
   const packageDirectory = realpathSync(fileURLToPath(new URL("../", import.meta.url)));
@@ -37,6 +55,7 @@ export async function uninstall() {
     }
   }
 
+  const managedWrapper = globalInstall ? findManagedWrapper(packageDirectory) : undefined;
   await manageService("uninstall");
   if (npm) {
     let stderr: string;
@@ -66,6 +85,11 @@ export async function uninstall() {
       throw new Error(
         `Service removed, but npm package cleanup is incomplete. Check for remaining tellrun files, including hidden .tellrun-* entries, in ${dirname(packageDirectory)} and ${join(prefix, "bin")}.\nData kept at: ${appDirectory}`,
       );
+    }
+    if (managedWrapper) {
+      try {
+        rmSync(managedWrapper, { force: true });
+      } catch {}
     }
     console.log("Tellrun service and npm package removed.");
   } else {

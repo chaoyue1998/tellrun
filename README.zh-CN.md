@@ -29,12 +29,22 @@
 
 ### 1. 准备环境
 
-- **Node.js ≥ 24.5.0**。
 - **最新稳定版编程 Agent CLI**（在运行 Tellrun 的同一系统用户下安装并完成登录，确认可在终端正常使用）：
   - **[Codex CLI](https://github.com/openai/codex)**（`codex`）
   - **[Antigravity CLI](https://antigravity.google/)**（`agy`）
+- **Node.js ≥ 24.5.0**（在 Linux / macOS 上使用下方一键脚本时可自动处理：若本机未安装或版本过低，脚本会在 `~/.tellrun/node` 自动安装独立的 Node.js 24 LTS 运行时）。
 
 ### 2. 安装并配置
+
+**一键安装并启动配置向导（Linux / macOS）：**
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/chaoyue1998/tellrun/main/install.sh | sh
+```
+
+可通过 `sh -s --` 传入参数（如 `--no-setup`、`--version <版本>`、`--prefix <目录>`、`--no-modify-path`），也可通过 `TELLRUN_NODE_DIST_URL` 和 `NPM_CONFIG_REGISTRY` 指定镜像源。
+
+**或通过 npm 手动安装：**
 
 ```sh
 npm install -g tellrun
