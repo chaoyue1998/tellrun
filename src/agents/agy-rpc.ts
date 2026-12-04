@@ -8,7 +8,6 @@ import {
 import { z } from "zod";
 import { tellrunVersion } from "../updates.js";
 
-/** ACP stdio JSON-RPC 2.0 单帧边界校验。 */
 const rpcMessageSchema = z.object({
   jsonrpc: z.string().nullish(),
   id: z.union([z.number(), z.string()]).nullish(),
@@ -20,10 +19,8 @@ const rpcMessageSchema = z.object({
 
 export type AgyRpcMessage = z.infer<typeof rpcMessageSchema>;
 
-/** 单行输出最大缓冲，避免异常输出占满内存。 */
 const maxLineBufferBytes = 16_000_000;
 
-/** 管理单个 agy acp 子进程的双向 JSON-RPC 2.0 通信。 */
 export function createAgyRpc(
   command: string,
   env: NodeJS.ProcessEnv,
@@ -50,16 +47,13 @@ export function createAgyRpc(
     write(payload);
   });
 
-  /** 统一释放等待请求并终止子进程；重复调用安全幂等。 */
   function close(reason = "Antigravity ACP connection closed.") {
     if (closed) return;
     closed = true;
     client.rejectAllPendingRequests(reason);
     try {
       if (!child.stdin.destroyed) child.stdin.end();
-    } catch {
-      /** 忽略关闭期间的管道异常。 */
-    }
+    } catch {}
     if (child.exitCode === null && !child.killed) {
       child.kill("SIGTERM");
       const killTimer = setTimeout(() => {
@@ -70,7 +64,6 @@ export function createAgyRpc(
     handlers.onClose?.(reason);
   }
 
-  /** 写入单条换行分隔的 JSON-RPC 消息。 */
   function write(message: unknown) {
     if (closed || !child.stdin.writable || child.stdin.destroyed) {
       throw new Error("Antigravity ACP connection is closed.");
@@ -84,12 +77,10 @@ export function createAgyRpc(
     }
   }
 
-  /** 向服务端返回 JSON-RPC 错误应答。 */
   function respondError(id: string | number, code: number, message: string) {
     write({ jsonrpc: "2.0", id, error: { code, message } });
   }
 
-  /** 捕获子进程管道异常（如子进程退出后的 EPIPE），防止未处理 error 事件导致主进程崩溃。 */
   child.stdin.on("error", () => close("Antigravity ACP write failed."));
   child.stdout.on("error", () => close("Antigravity ACP read failed."));
   child.stderr.on("error", () => {});
@@ -111,7 +102,6 @@ export function createAgyRpc(
       try {
         parsed = rpcMessageSchema.parse(JSON.parse(trimmed));
       } catch {
-        /** 忽略非 JSON 诊断输出，防止日志行中断正常协议流。 */
         continue;
       }
       if (parsed.method != null && parsed.id != null) {
@@ -120,16 +110,12 @@ export function createAgyRpc(
         } catch {
           try {
             respondError(parsed.id, -32603, "Internal client error.");
-          } catch {
-            /** 连接已断开时忽略错误回复失败。 */
-          }
+          } catch {}
         }
       } else if (parsed.method != null) {
         try {
           handlers.onNotification?.(parsed);
-        } catch {
-          /** 防止未捕获的通知异常击穿主进程事件循环。 */
-        }
+        } catch {}
       } else if (parsed.id != null) {
         client.receive(
           parsed.error != null
@@ -145,14 +131,12 @@ export function createAgyRpc(
     }
   });
 
-  /** 排空 stderr，防止子进程日志填满管道造成阻塞。 */
   child.stderr.resume();
   child.on("error", () => close("Antigravity ACP process error."));
   child.on("exit", (code, signal) => {
     close(`Antigravity ACP exited (${signal ? `signal ${signal}` : `code ${code ?? "unknown"}`}).`);
   });
 
-  /** 发送请求；timeoutMs 为 0 表示不设固定超时（用于长轮次 session/prompt）。 */
   function request(method: string, params?: unknown, timeoutMs = 45_000): Promise<unknown> {
     if (closed) return Promise.reject(new Error("Antigravity ACP connection is closed."));
     if (timeoutMs <= 0) return Promise.resolve(client.request(method, params));

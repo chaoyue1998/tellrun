@@ -21,7 +21,6 @@ import { writeJson } from "./storage/json.js";
 import { uninstall } from "./uninstall.js";
 import { tellrunVersion } from "./updates.js";
 
-/** 全局入口只注册命令；业务入口仅在 run 时动态加载。 */
 const program = new Command()
   .name("tellrun")
   .description("Chat with AI coding agents via Telegram")
@@ -31,7 +30,6 @@ const program = new Command()
   .showHelpAfterError()
   .exitOverride();
 
-/** 向导取消时统一中止并保留原配置。 */
 function requireAnswer<T>(value: T): Exclude<T, symbol> {
   if (p.isCancel(value) || typeof value === "symbol") {
     p.cancel("Setup cancelled. Config unchanged.");
@@ -79,7 +77,6 @@ program
             : "Enter a positive numeric user ID.",
       }),
     );
-    /** 可选 Telegram 代理；默认与占位均为空，留空时不写入配置。 */
     const proxyUrl = requireAnswer(
       await p.text({
         message: "Telegram proxy URL (optional)",
@@ -91,7 +88,6 @@ program
       }),
     );
 
-    /** 首次配置时自动检测已安装的 CLI 并默认勾选，支持同时启用多个 Agent。 */
     const detected = await Promise.all(
       agentTypes.map(
         async (type) =>
@@ -138,11 +134,9 @@ program
             value?.trim() ? undefined : `Enter a ${definition.label} command or path.`,
         }),
       );
-      /** 命令名按 PATH 查找，指定路径直接检查可执行性。 */
       const executable = await which(enteredPath.trim(), { nothrow: true });
       if (!executable)
         throw new Error(`${definition.label} not found. Check its path; config unchanged.`);
-      /** 保留稳定入口的软链接，避免升级后仍指向已删除的版本目录。 */
       agentEntries[type] = { path: resolve(executable) };
     }
 
@@ -205,7 +199,6 @@ program
       }
     }
 
-    /** 校验完成后在同目录原子替换，取消或失败时不留下半份配置。 */
     mkdirSync(appDirectory, { recursive: true, mode: 0o700 });
     chmodSync(appDirectory, 0o700);
     writeJson(join(appDirectory, "config.json"), config);
@@ -265,7 +258,6 @@ program
   });
 
 try {
-  /** npm 的 engines 默认只警告；入口显式拒绝缺少内置代理能力的 Node 版本。 */
   const [nodeMajor = 0, nodeMinor = 0] = process.versions.node.split(".").map(Number);
   if (nodeMajor < 24 || (nodeMajor === 24 && nodeMinor < 5)) {
     throw new Error(

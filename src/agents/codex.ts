@@ -31,46 +31,38 @@ import {
 import { type CodexMessage, createCodexRpc } from "./codex-rpc.js";
 import { loadAgentEnv } from "./env.js";
 
-/** 每个任务独立持有连接控制与输入入口，结束时只回收自身。 */
 interface TaskRuntime {
   controller: AbortController;
   steer?: (prompt: string, attachments?: AgentAttachment[]) => Promise<void>;
   respond?: (id: string, answer: InteractionAnswer) => Promise<boolean>;
 }
 
-/** 只校验任务执行使用的 Codex 轮次字段。 */
 const turnSchema = z.object({
   id: z.string().min(1),
   status: z.enum(["inProgress", "completed", "failed", "interrupted"]),
   error: z.object({ message: z.string() }).nullish(),
 });
 
-/** 实时事件与历史查询共用正文字段，审查结论由 review 承载。 */
 const textItemSchema = z.object({
   type: z.string(),
   text: z.string().optional(),
   review: z.string().optional(),
 });
 
-/** 正文增量类型同时用于实时累积和恢复去重，避免两条路径遗漏。 */
 const textDeltaMethods = new Set(["item/agentMessage/delta", "item/plan/delta"]);
 
-/** 提取面向用户的正文；进入审查的提示和推理条目不作为结果。 */
 function readItemText(item: z.infer<typeof textItemSchema>) {
   if (item.type === "agentMessage" || item.type === "plan") return item.text;
   if (item.type === "exitedReviewMode") return item.review;
   return undefined;
 }
 
-/** 空会话通过占位名称落盘；展示时不能遮住 Codex 原生的消息预览。 */
 const defaultSessionName = "New session";
 
-/** 创建、列表和读取会话共用元数据校验；空名称或占位名称回退到原生预览。 */
 const sessionSchema = z
   .object({
     id: z.string().min(1),
     cwd: z.string(),
-    /** 未命名的线程返回 null，展示时使用消息预览。 */
     name: z.string().nullable(),
     preview: z.string(),
     status: z.object({ type: z.string() }),
@@ -89,7 +81,6 @@ const sessionSchema = z
     };
   });
 
-/** Codex 限额窗口与账户用量的最小协议校验。 */
 const rateLimitWindowSchema = z.object({
   usedPercent: z.number(),
   windowDurationMins: z.number().nullable(),
@@ -139,7 +130,6 @@ const accountTokenUsageSchema = z.object({
     .optional(),
 });
 
-/** 将分钟数格式化为易读窗口名称，如 5-hour limit / Weekly limit。 */
 function formatWindowLabel(minutes: number | null, fallback: string) {
   if (!minutes || minutes <= 0) return fallback;
   if (minutes === 300) return "5-hour limit";
@@ -150,7 +140,6 @@ function formatWindowLabel(minutes: number | null, fallback: string) {
   return `${minutes}-minute limit`;
 }
 
-/** 紧凑格式化 Token 数量，方便手机端阅读。 */
 function formatCompactTokens(tokens: number) {
   if (tokens >= 1_000_000_000) return `${(tokens / 1_000_000_000).toFixed(2)}B`;
   if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(2)}M`;
@@ -158,7 +147,6 @@ function formatCompactTokens(tokens: number) {
   return String(Math.round(tokens));
 }
 
-/** 格式化单条 Codex 限额窗口为通用用量结构。 */
 function toUsageWindow(
   window: z.infer<typeof rateLimitWindowSchema>,
   fallback: string,
@@ -172,11 +160,9 @@ function toUsageWindow(
   };
 }
 
-/** 实时输出与历史结果共用差异格式，避免 /last 丢失文件变更。 */
 function formatFileChanges(changes: z.infer<typeof fileChangesSchema>) {
   return changes
     .map((change) => {
-      /** 围栏长于内容中的反引号，保证差异始终按代码展示。 */
       const fence = "`".repeat(
         (change.diff.match(/`+/g) ?? []).reduce(
           (length, marker) => Math.max(length, marker.length + 1),
@@ -188,7 +174,6 @@ function formatFileChanges(changes: z.infer<typeof fileChangesSchema>) {
     .join("\n\n");
 }
 
-/** Codex CLI 的四种预设；协议参数只在适配层使用，菜单与执行共用此定义。 */
 const permissionModes = [
   {
     id: "default",
@@ -218,7 +203,6 @@ const permissionModes = [
 
 type CodexPermissionMode = (typeof permissionModes)[number];
 
-/** 托管策略校验结构；仅消费可能拒绝权限覆盖的限制字段。 */
 const configRequirementsSchema = z.object({
   requirements: z
     .object({
@@ -233,7 +217,6 @@ const configRequirementsSchema = z.object({
     .nullish(),
 });
 
-/** turn/start 覆盖 workspaceWrite 时补读本机目录的额外写权限与网络配置。 */
 const workspaceWriteConfigSchema = z.object({
   config: z.object({
     sandbox_workspace_write: z
@@ -247,7 +230,6 @@ const workspaceWriteConfigSchema = z.object({
   }),
 });
 
-/** 核对服务端返回的三项权限设置是否与目标预设一致。 */
 function matchesPermissionMode(
   response: {
     approvalPolicy: unknown;
@@ -264,7 +246,6 @@ function matchesPermissionMode(
   );
 }
 
-/** 构造 turn/start 所需的 SandboxPolicy；workspaceWrite 尽量保留本机 config.toml 子项。 */
 function buildTurnSandboxPolicy(
   sandbox: CodexPermissionMode["config"]["sandbox"],
   cwd: string,
@@ -289,7 +270,6 @@ function buildTurnSandboxPolicy(
   };
 }
 
-/** 连接独立的 Codex 后台服务；Tellrun 退出不结束后台轮次。 */
 export async function createCodexAgent(command = "codex"): Promise<Agent> {
   const { env, unavailableReason } = await loadAgentEnv("Codex");
   const { stdout } = unavailableReason
@@ -301,10 +281,8 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
       });
   if (!unavailableReason && !/^codex-cli \S+$/.test(stdout.trim()))
     throw new Error("Unrecognized Codex CLI version.");
-  /** 用本地任务 ID 路由控制操作，不能把输入送到其他连接。 */
   const tasks = new Map<number, TaskRuntime>();
 
-  /** 任务、会话管理与只读查询共用连接流程，各自使用独立 socket。 */
   async function connectServer(cwd: string, signal: AbortSignal): Promise<WebSocket> {
     signal.throwIfAborted();
     if (unavailableReason) throw new Error(unavailableReason);
@@ -323,7 +301,6 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
           handshakeTimeout: 5_000,
           maxPayload: 8_000_000,
         });
-        /** 连接尚未建立时也能响应关停，不等待握手超时。 */
         const abort = () => connection.terminate();
         signal.addEventListener("abort", abort, { once: true });
         connection.once("open", () => {
@@ -345,7 +322,6 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
       }
       signal.throwIfAborted();
       if (attempt === 0) {
-        /** bootstrap 由系统管理独立 daemon，避免随 Tellrun 的进程组退出。 */
         await promisify(execFile)(command, ["app-server", "daemon", "bootstrap"], {
           cwd,
           env,
@@ -358,7 +334,6 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
     throw new Error("Codex daemon unavailable.");
   }
 
-  /** 会话管理共用短连接；超时或关停只断开查询，不中断后台任务。 */
   async function withSessionConnection<T>(
     cwd: string,
     signal: AbortSignal,
@@ -378,11 +353,9 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
     }
   }
 
-  /** 模型菜单与状态共用只读连接；按需读取目录配置，不恢复会话或发起轮次。 */
   async function readModelData(cwd: string, signal: AbortSignal, includeConfig = false) {
     signal = AbortSignal.any([signal, AbortSignal.timeout(15_000)]);
     const rpc = createCodexRpc(await connectServer(cwd, signal));
-    /** 取消仅关闭目录查询，不能向正在运行的轮次发送中断。 */
     const abort = () => rpc.close("Codex model query cancelled.");
     signal.addEventListener("abort", abort, { once: true });
     try {
@@ -459,7 +432,6 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
     permissionModes: permissionModes.map(({ id, label }) => ({ id, label })),
     async listSessions(cwd, signal, cursor = null) {
       return withSessionConnection(cwd, signal, async (rpc) => {
-        /** 过滤或去重后补齐一页，并保留下一页游标供用户按需继续读取。 */
         const sessions: AgentOption[] = [];
         do {
           const page = z
@@ -471,7 +443,6 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
                 limit: listPageSize - sessions.length,
                 sortKey: "updated_at",
                 modelProviders: [],
-                /** 默认来源会漏掉 app-server 会话；排除自动生成的子 Agent 会话。 */
                 sourceKinds: ["cli", "vscode", "exec", "appServer", "unknown"],
                 archived: false,
               }),
@@ -489,7 +460,6 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
     },
     async listDirectories(cwd, signal) {
       return withSessionConnection(cwd, signal, async (rpc) => {
-        /** Set 保留最近出现的顺序；不传 cwd 过滤，目录来源与 /list 保持一致。 */
         const directories = new Set<string>();
         let cursor: string | null = null;
         do {
@@ -533,7 +503,6 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
         );
         if (thread.cwd !== input.cwd || thread.status !== "idle")
           throw new Error("Unexpected new session.");
-        /** 显式命名会物化空会话，保证首次发言前也能列出并在重启后恢复。 */
         await rpc.request("thread/name/set", {
           threadId: thread.id,
           name: input.name.trim() || defaultSessionName,
@@ -572,7 +541,6 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
         if (thread.id !== sessionId || thread.cwd !== cwd)
           throw new Error("Session does not match the current selection.");
         const session = { id: thread.id, label: thread.label };
-        /** 按倒序收集已结束轮次，跨页跳过执行中记录。 */
         const results: AgentSessionHistory["results"] = [];
         let running = thread.status === "active";
         let cursor: string | null = null;
@@ -629,7 +597,6 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
               else if (item.type === "imageGeneration" && item.status === "completed")
                 output.push("图片已生成。");
             }
-            /** 历史终态已确认停止，区别于 Tellrun 断线时的执行状态未确认。 */
             const status = turn.status === "interrupted" ? "cancelled" : turn.status;
             const notice =
               status === "failed"
@@ -661,7 +628,6 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
       return (await readModelData(cwd, signal)).models;
     },
     async describeModel(cwd, selection, signal) {
-      /** 已选模型可能已从菜单隐藏，状态仍需查询完整目录中的展示名称。 */
       const { models, defaultModel, config } = await readModelData(cwd, signal, true);
       const id = selection.model ?? config?.model ?? defaultModel;
       const model = models.find((option) => option.id === id);
@@ -806,15 +772,11 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
         };
       }
       const completed = Promise.withResolvers<AgentResult | undefined>();
-      /** 按原生顺序保存输出；null 标记 Codex 已纳入上下文的用户输入边界。 */
       const messages = new Map<string, string | null>();
-      /** 仅收集当前轮次已生成的图片，按路径去重以避免重复发送同一产物。 */
       const generatedImages = new Map<string, AgentAttachment>();
-      /** 应用随机 ID 隔离每次连接；已见 RPC 编号保留到任务结束，重复请求不生成新按钮。 */
       const interactions = new Map<
         string,
         {
-          /** 空值表示异步消息问题，通过用户输入提交，不发送 RPC 响应。 */
           requestId: string | number | null;
           request: AgentInteraction;
           timer: ReturnType<typeof setTimeout> | undefined;
@@ -823,30 +785,22 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
         }
       >();
       const seenRequests = new Set<string | number>();
-      /** 保留已展示或已回答的问题标识，重复事件与恢复快照不能重新打开旧问题。 */
       const seenQuestions = new Set<string>();
       const fileChanges = new Map<string, z.infer<typeof fileChangesSchema>>();
-      /** 未变化的差异复用 Markdown；新事件替换数组后自动重新格式化。 */
       const formattedChanges = new WeakMap<z.infer<typeof fileChangesSchema>, string>();
-      /** 首段即时展示，后续增量在一秒窗口内合并，避免逐字重建完整输出。 */
       let previewTimer: ReturnType<typeof setTimeout> | undefined;
       let nextPreviewAt = 0;
-      /** 新任务等启动响应，恢复任务等完整快照，再处理当前轮次的早到事件。 */
       const earlyMessages: CodexMessage[] = [];
       let earlyMessageSize = 0;
       let sessionId = input.sessionId ?? undefined;
       let runId: string | undefined;
       let dispatched = Boolean(input.runId);
       let settled = false;
-      /** 原生 Cancel 的已确认中断视为用户取消，不能误报为状态不确定。 */
       let cancelledByApproval = false;
       let interruptTimer: ReturnType<typeof setTimeout> | undefined;
-      /** 同一轮的自动重试只提示一次，避免网络抖动刷屏。 */
       let retryNotified = false;
-      /** 不可重试错误后短暂等待正式终态，缺失时按状态未确认收尾。 */
       let errorTimer: ReturnType<typeof setTimeout> | undefined;
 
-      /** 只接受第一个终态，避免退出事件覆盖已经确认的执行结果。 */
       function finish(result?: AgentResult) {
         if (settled) return;
         settled = true;
@@ -858,7 +812,6 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
           return;
         }
         const output = formatOutput();
-        /** 异常放在当前分段之前，保存终态时放在完整输出之前。 */
         const notice = [
           result.text,
           result.status === "interrupted"
@@ -881,12 +834,10 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
         });
       }
 
-      /** 只按已完成的用户输入条目分段；同一上下文中的回复和差异合并展示。 */
       function formatOutput() {
         return [...messages]
           .reduce<AgentMessage[]>((output, [id, text]) => {
             if (text === null) {
-              /** 连续输入之间没有输出时保留同一分段，不创建空消息。 */
               if (!output.length || output.at(-1)?.text.trim()) output.push({ id, text: "" });
               return output;
             }
@@ -908,7 +859,6 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
           .filter((message) => message.text.trim());
       }
 
-      /** 所有文本与差异事件共用节流；尾部更新即使没有后续事件也会展示。 */
       function publishPreview() {
         if (settled || controller.signal.aborted || previewTimer) return;
         if (Date.now() < nextPreviewAt) {
@@ -923,13 +873,11 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
           return;
         }
         const output = formatOutput();
-        /** 空的 item/started 不占用首段预览窗口，首个实际文本仍即时展示。 */
         if (!nextPreviewAt && !output.length) return;
         nextPreviewAt = Date.now() + 1_000;
         input.onText(output);
       }
 
-      /** 通信故障不等于执行失败；保留不确定状态并结束当前连接。 */
       function fail(text: string) {
         if (settled) return;
         finish({ status: "interrupted", text });
@@ -937,14 +885,12 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
         controller.abort();
       }
 
-      /** 超时结束本次跟踪；区分服务端拒绝与连接故障，保留输入的不确定状态。 */
       async function request(method: string, params?: unknown): Promise<unknown> {
         if (controller.signal.aborted && method !== "turn/interrupt")
           throw new Error("Task stopped.");
         try {
           return await (method === "initialize" ? rpc.initialize() : rpc.request(method, params));
         } catch (error) {
-          /** 只识别已知占用错误，避免把可能含敏感信息的原始错误转发到 IM。 */
           if (error instanceof JSONRPCErrorException && error.data === "codex")
             throw new AgentError(
               method === "thread/resume" &&
@@ -963,7 +909,6 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
         }
       }
 
-      /** 启动响应或已保存轮次确定任务归属；其他客户端的事件不能改变关联。 */
       function recordRun(id: string) {
         if (runId && runId !== id) return false;
         if (!runId) {
@@ -1000,7 +945,6 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
         },
         { once: true },
       );
-      /** 连接关闭不能当作后台任务已停止，更不能向后台补发取消。 */
       function onClose() {
         if (controller.signal.aborted && !dispatched)
           finish({ status: "cancelled", text: "Stopped before starting." });
@@ -1009,7 +953,6 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
         else rpc.close();
       }
 
-      /** RPC 提问与异步消息共用展示和期限管理；异步题逐题提交，不等待其他题。 */
       function openInteraction(message: CodexMessage) {
         const parsed = parseCodexInteraction(
           message.method ?? "",
@@ -1052,7 +995,6 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
                         fail("Request timed out. Check /last before sending a new message.");
                       } else {
                         interactions.delete(interaction.id);
-                        /** 异步问题没有待响应 RPC；过期只关闭按钮，不提交默认答案。 */
                         try {
                           input.onInteractionClosed(
                             interaction.id,
@@ -1072,7 +1014,6 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
         }
       }
 
-      /** 实时事件与恢复快照共用协议处理，始终只消费当前任务的事件。 */
       function onMessage(message: CodexMessage) {
         if (settled) return;
         try {
@@ -1086,7 +1027,6 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
             return;
           }
           if (message.id !== undefined && message.method) {
-            /** 共享连接上的交互可能属于其他会话或轮次，不能替其他客户端拒绝。 */
             const context = z
               .object({ threadId: z.string(), turnId: z.string().optional() })
               .safeParse(message.params);
@@ -1114,7 +1054,6 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
                 );
               }
             } else if (!errorTimer) {
-              /** 原始错误可能含凭据或请求正文，只发送固定提示与操作建议。 */
               input.onNotice(
                 "Codex 执行遇到异常，正在确认任务是否结束。建议暂勿重复提交任务；可用 /status 查看状态，并检查本机 Codex 的登录、模型权限和网络。",
               );
@@ -1178,7 +1117,6 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
               })
               .parse(message.params);
             if (event.threadId !== sessionId || !recordRun(event.turnId)) return;
-            /** 官方 imageGeneration 的 savedPath 指向产物；imageView 和输入图片不回传。 */
             if (
               message.method === "item/completed" &&
               event.item.type === "imageGeneration" &&
@@ -1202,7 +1140,6 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
               publishPreview();
             }
             const text = readItemText(event.item);
-            /** 完整正文覆盖增量；重复开始事件不能清空已恢复的正文或移动分段。 */
             if (
               text !== undefined &&
               (message.method === "item/completed" || !messages.has(event.item.id))
@@ -1218,9 +1155,7 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
               !controller.signal.aborted
             )
               openInteraction(message);
-            /** 官方客户端把异步答案作为用户消息广播；其他端已答的题立即关闭。 */
             if (event.item.type === "userMessage") {
-              /** 请求接收与输入生效分开；重复事件覆盖同一标记，不挪动已有输出。 */
               if (message.method === "item/completed") messages.set(event.item.id, null);
               for (const content of z
                 .array(z.object({ type: z.string(), text: z.string().optional() }))
@@ -1238,7 +1173,6 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
                     .array(z.object({ questionItemId: z.string(), answer: z.string().min(1) }))
                     .parse(JSON.parse(reply[1]));
                 } catch {
-                  /** 普通用户文字也可能包含该标记；无效封套不影响任务。 */
                   continue;
                 }
                 for (const answer of answers) {
@@ -1345,12 +1279,10 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
           })
         )
           return false;
-        /** 在写入前移除映射，失败也不重发批准；任务终态负责说明不确定结果。 */
         interactions.delete(id);
         clearTimeout(interaction.timer);
         if (interaction.requestId === null) {
           if (!("answers" in answer) || !runtime.steer) return false;
-          /** 异步答案沿用官方封套，经当前轮次输入通道提交并等待接收确认。 */
           try {
             await runtime.steer(
               `<send_user_message_question_reply>\n${JSON.stringify(
@@ -1384,7 +1316,6 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
                   text: "Codex stop unconfirmed. Could not reconnect to the task.",
                 }
               : { status: "cancelled", text: "Stopped before starting." };
-        /** 已有会话未显式选择权限时沿用会话原权限；新会话沿用默认 Ask for approval。 */
         const requestedPermissionMode =
           input.permissionMode ?? (input.sessionId ? undefined : "default");
         const permissionMode = requestedPermissionMode
@@ -1397,7 +1328,6 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
         await request("initialize");
         if (input.runId) {
           if (!sessionId) throw new Error("Codex task session missing. Task not resubmitted.");
-          /** 恢复订阅时不覆盖权限或提交输入；只接回本任务已确认的轮次。 */
           const resumed = z
             .object({
               thread: z.object({ id: z.string(), status: z.object({ type: z.string() }) }),
@@ -1425,7 +1355,6 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
               if (turn.status === "inProgress" && resumed.thread.status.type !== "active")
                 throw new Error("Codex task is no longer active. Check the local session.");
               recordRun(turn.id);
-              /** 完整快照补回离线输出；缓冲增量已包含在快照中，不再次拼接。 */
               for (const item of turn.items)
                 onMessage({
                   method: "item/completed",
@@ -1447,7 +1376,6 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
         }
         let existingStatus: string | undefined;
         if (input.sessionId) {
-          /** 先查询共享会话，忙碌时不恢复配置、不追加输入，也不中断其他客户端任务。 */
           const current = z
             .object({ thread: z.object({ status: z.object({ type: z.string() }) }) })
             .parse(await request("thread/read", { threadId: input.sessionId }));
@@ -1480,9 +1408,7 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
           );
         if (response.thread.status.type !== "idle")
           throw new Error("Codex session busy. Message not sent; wait until it is idle.");
-        /** 已被其他客户端订阅的活跃会话在 thread/resume 时会忽略覆盖，改由 turn/start 生效。 */
         const resumedLoadedThread = Boolean(input.sessionId && existingStatus === "idle");
-        /** 未被其他客户端占用时模型被服务端替换，立即停止派发，避免悄悄使用其他模型。 */
         if (input.model && response.model !== input.model && !resumedLoadedThread)
           throw new Error("Codex did not apply the selected model. Open /model and choose again.");
         let turnPermissionOverride:
@@ -1492,7 +1418,6 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
               sandboxPolicy: ReturnType<typeof buildTurnSandboxPolicy>;
             }
           | undefined;
-        /** 使用服务端实际返回值核实预设；已加载共享会话在 resume 忽略覆盖时，先核验托管策略再改由 turn/start 覆盖。 */
         if (permissionMode && !matchesPermissionMode(response, permissionMode)) {
           if (!resumedLoadedThread)
             throw new Error(
@@ -1575,11 +1500,9 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
         tasks.delete(input.taskId);
       }
     },
-    /** 外部 ID 必须命中本次连接，不能把旧按钮转交给新一轮任务。 */
     async respond(taskId, id, answer) {
       return tasks.get(taskId)?.respond?.(id, answer) ?? false;
     },
-    /** 复用当前连接提交补充消息，由 expectedTurnId 防止误入其他轮次。 */
     steer(taskId, prompt, attachments) {
       const steer = tasks.get(taskId)?.steer;
       if (!steer)
@@ -1588,12 +1511,10 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
         );
       return steer(prompt, attachments);
     },
-    /** 服务退出只断开客户端，保留 Codex daemon 和当前任务。 */
     disconnect(taskId) {
       if (taskId !== undefined) tasks.get(taskId)?.controller.abort("disconnect");
       else for (const task of tasks.values()) task.controller.abort("disconnect");
     },
-    /** 中断当前轮次并等待真实终态，不退出共享后台服务。 */
     interrupt(taskId) {
       tasks.get(taskId)?.controller.abort();
     },

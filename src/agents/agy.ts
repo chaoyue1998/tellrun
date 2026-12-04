@@ -23,7 +23,6 @@ import { type AgyApprovalResponse, parseAgyInteraction } from "./agy-interaction
 import { type AgyRpc, type AgyRpcMessage, createAgyRpc } from "./agy-rpc.js";
 import { loadAgentEnv } from "./env.js";
 
-/** Antigravity CLI 官方执行模式（默认 auto，不可用时由服务端回退到 default）。 */
 const fallbackPermissionModes: readonly AgentOption[] = [
   { id: "auto", label: "Auto" },
   { id: "default", label: "Default (Ask for approval)" },
@@ -35,7 +34,6 @@ const knownModeLabels = new Map<string, string>(
   fallbackPermissionModes.map((mode) => [mode.id, mode.label]),
 );
 
-/** 保留官方模式名称，并为 default 补充明确审批提示，避免与默认启动模式 auto 混淆。 */
 function formatModeLabel(id: string, name: string | null | undefined) {
   const trimmed = name?.trim();
   if (id === "default" && (!trimmed || /^default$/i.test(trimmed))) {
@@ -46,7 +44,6 @@ function formatModeLabel(id: string, name: string | null | undefined) {
 
 const defaultSessionName = "New session";
 
-/** 推理档位按常见梯度排序；用于将 flat modelId 拆分为模型与推理档位两级菜单。 */
 const knownEfforts = [
   { id: "low", label: "Low" },
   { id: "medium", label: "Medium" },
@@ -118,7 +115,6 @@ const sessionResumeSchema = sessionCatalogMetaSchema.extend({
   sessionId: z.string().min(1).nullish(),
 });
 
-/** agy --output-format json --print=/usage 的结构化配额输出。 */
 const agyUsageOutputSchema = z.object({
   status: z.string(),
   command: z
@@ -185,7 +181,6 @@ interface TaskRuntime {
   respond?: (id: string, answer: InteractionAnswer) => Promise<boolean>;
 }
 
-/** ACP 选择项可以平铺或分组；提取实际可选的值和名称。 */
 function extractSelectOptions(raw: unknown): { value: string; name: string }[] {
   if (!Array.isArray(raw)) return [];
   const extracted: { value: string; name: string }[] = [];
@@ -210,7 +205,6 @@ function extractSelectOptions(raw: unknown): { value: string; name: string }[] {
   return extracted;
 }
 
-/** 从 ACP session/new 或 session/resume 返回的 models 与 configOptions 构建模型目录。 */
 function parseModelCatalog(meta: z.infer<typeof sessionCatalogMetaSchema>): ModelCatalog {
   const availableModels = meta.models?.availableModels ?? [];
   const modelOption = meta.configOptions?.find((item) => item.id === "model");
@@ -224,12 +218,10 @@ function parseModelCatalog(meta: z.infer<typeof sessionCatalogMetaSchema>): Mode
     effortLabels.set(item.value, item.name || item.value);
   }
 
-  /** model 提供可选模型，availableModels 补充各模型实际支持的推理档位。 */
   const models: AgentModel[] = [];
   for (const base of modelOptions) {
     const matchedEfforts: AgentOption[] = [];
     if (base.value === currentModelId) {
-      /** thought_level 只描述当前模型，其可选值优先于模型变体列表。 */
       if (thoughtOptions.some((item) => item.value === currentThoughtLevel)) {
         for (const item of thoughtOptions)
           matchedEfforts.push({ id: item.value, label: item.name });
@@ -273,7 +265,6 @@ function parseModelCatalog(meta: z.infer<typeof sessionCatalogMetaSchema>): Mode
   };
 }
 
-/** 格式化 agy 配额窗口标签，与 Codex 保持一致的阅读体验。 */
 function formatAgyWindowLabel(window: string | null | undefined, fallback: string) {
   if (window === "5h") return "5-hour limit";
   if (window === "weekly") return "Weekly limit";
@@ -281,7 +272,6 @@ function formatAgyWindowLabel(window: string | null | undefined, fallback: strin
   return fallback;
 }
 
-/** 解析 agy --print=/usage 输出中的 JSON 负载，兼容前置/尾部日志行与多行格式化 JSON。 */
 function parseAgyUsageJson(stdout: string) {
   const trimmed = stdout.trim();
   if (!trimmed) throw new Error("Empty usage output.");
@@ -297,9 +287,7 @@ function parseAgyUsageJson(stdout: string) {
       if (!line?.startsWith("{")) continue;
       try {
         return agyUsageOutputSchema.parse(JSON.parse(line));
-      } catch {
-        /** 忽略非配额 JSON 诊断行，继续向前查找。 */
-      }
+      } catch {}
     }
     for (let end = trimmed.lastIndexOf("}"); end > 0; end = trimmed.lastIndexOf("}", end - 1)) {
       if (end < trimmed.length - 1 && trimmed[end + 1] !== "\n" && trimmed[end + 1] !== "\r") {
@@ -313,22 +301,18 @@ function parseAgyUsageJson(stdout: string) {
         if (pos > 0 && trimmed[pos - 1] !== "\n") continue;
         try {
           return agyUsageOutputSchema.parse(JSON.parse(trimmed.slice(pos, end + 1)));
-        } catch {
-          /** 当前块非完整配额 JSON，继续向前尝试。 */
-        }
+        } catch {}
       }
     }
     throw new Error("Invalid usage JSON.");
   }
 }
 
-/** 规范化单行会话标题，避免换行撑乱 Telegram 按钮。 */
 function formatSessionLabel(title: string | null | undefined, fallback = "Untitled session") {
   const value = title?.trim() || fallback;
   return value.replace(/\s+/gu, " ").slice(0, 120);
 }
 
-/** 通过 Antigravity CLI 的 ACP stdio 服务器接入 Agent 能力。 */
 export async function createAgyAgent(command = "agy"): Promise<Agent> {
   const { env, unavailableReason } = await loadAgentEnv("Antigravity");
   const { stdout } = unavailableReason
@@ -367,12 +351,9 @@ export async function createAgyAgent(command = "agy"): Promise<Agent> {
   const pendingCatalogs = new Map<string, Promise<ModelCatalog>>();
   const tasks = new Map<number, TaskRuntime>();
   const subscribers = new Map<string, Set<SessionSubscriber>>();
-  /** 记录本进程中已加载到共享 ACP 服务的会话，避免重复 resume。 */
   const openSessions = new Set<string>();
-  /** 尚未发送首条消息的 /new 会话不会出现在 session/list 中，在内存中保留元数据。 */
   const createdSessions = new Map<string, { cwd: string; label: string }>();
 
-  /** 将任意 Promise 与 AbortSignal 竞争，不改变底层请求生命周期。 */
   function raceWithSignal<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
     if (signal.aborted) return Promise.reject(signal.reason ?? new Error("Request cancelled."));
     return new Promise<T>((resolve, reject) => {
@@ -391,7 +372,6 @@ export async function createAgyAgent(command = "agy"): Promise<Agent> {
     });
   }
 
-  /** 从 ACP session/new 或 session/resume 元数据合并更新模型与权限模式缓存。 */
   function updateCachedCatalog(
     meta: z.infer<typeof sessionCatalogMetaSchema>,
     isNewSession = false,
@@ -426,7 +406,6 @@ export async function createAgyAgent(command = "agy"): Promise<Agent> {
     return cachedCatalog;
   }
 
-  /** 按官方服务端回报的有效默认模式置顶（未查询前以官方默认 auto 置顶）。 */
   function resolvePermissionModes(): AgentOption[] {
     const base = cachedModes.length
       ? cachedModes.map((mode) => ({ ...mode }))
@@ -452,7 +431,6 @@ export async function createAgyAgent(command = "agy"): Promise<Agent> {
     return active;
   }
 
-  /** 记录已打开会话并限制上限，按最久未使用顺序淘汰非活动会话。 */
   function trackOpenSession(rpc: AgyRpc, sessionId: string) {
     openSessions.delete(sessionId);
     openSessions.add(sessionId);
@@ -469,7 +447,6 @@ export async function createAgyAgent(command = "agy"): Promise<Agent> {
     }
   }
 
-  /** 记录尚未发消息的新建会话并限制上限，避免反复 /new 无限堆积内存与服务端句柄。 */
   function trackCreatedSession(
     rpc: AgyRpc,
     sessionId: string,
@@ -502,7 +479,6 @@ export async function createAgyAgent(command = "agy"): Promise<Agent> {
     };
   }
 
-  /** 将 ACP 通知和服务端请求按 sessionId 分发给对应任务。 */
   function createInitializedRpc(generation: number): Promise<AgyRpc> {
     return new Promise((resolve, reject) => {
       if (generation !== rpcGeneration) {
@@ -521,9 +497,7 @@ export async function createAgyAgent(command = "agy"): Promise<Agent> {
             for (const target of [...targets]) {
               try {
                 target.onUpdate(parsed.data.update);
-              } catch {
-                /** 隔离单订阅者异常，防止中断其他会话推送。 */
-              }
+              } catch {}
             }
           },
           onRequest: (message) => {
@@ -542,7 +516,6 @@ export async function createAgyAgent(command = "agy"): Promise<Agent> {
               handler(message);
               return;
             }
-            /** 无活动任务接收的审批必须明确取消，避免服务端无限等待。 */
             if (message.method === "session/request_permission") {
               rpc.respond(message.id, { outcome: { outcome: "cancelled" } });
             } else {
@@ -558,9 +531,7 @@ export async function createAgyAgent(command = "agy"): Promise<Agent> {
                 for (const target of [...set]) {
                   try {
                     target.onDisconnect?.(reason);
-                  } catch {
-                    /** 隔离单任务断连回调异常，确保所有任务收到通知。 */
-                  }
+                  } catch {}
                 }
               }
             }
@@ -590,7 +561,6 @@ export async function createAgyAgent(command = "agy"): Promise<Agent> {
     });
   }
 
-  /** 复用长连接 ACP 子进程；进程异常退出后按需自动拉起，并隔离启动中途的 disconnect。 */
   async function ensureRpc(signal?: AbortSignal): Promise<AgyRpc> {
     signal?.throwIfAborted();
     if (unavailableReason) throw new AgentError(unavailableReason);
@@ -609,7 +579,6 @@ export async function createAgyAgent(command = "agy"): Promise<Agent> {
         .finally(() => {
           if (startingRpc === attempt) startingRpc = undefined;
         });
-      /** 防止所有调用方提前中止后出现未处理拒绝。 */
       void attempt.catch(() => {});
       startingRpc = attempt;
     }
@@ -618,7 +587,6 @@ export async function createAgyAgent(command = "agy"): Promise<Agent> {
     return await raceWithSignal(current, signal);
   }
 
-  /** 将 AbortSignal 与指定超时绑定到单次控制请求。 */
   async function controlRequest<T>(
     rpc: AgyRpc,
     method: string,
@@ -629,7 +597,6 @@ export async function createAgyAgent(command = "agy"): Promise<Agent> {
     return await raceWithSignal(rpc.request(method, params, timeoutMs) as Promise<T>, signal);
   }
 
-  /** 创建 ACP 会话；若调用方提前中止或校验失败，服务端迟到返回的会话也会自动关闭。 */
   async function createSessionOnRpc(
     rpc: AgyRpc,
     cwd: string,
@@ -678,7 +645,6 @@ export async function createAgyAgent(command = "agy"): Promise<Agent> {
     }
   }
 
-  /** 先设置模型，再应用该模型的推理档位。 */
   async function applyModelSelection(
     rpc: AgyRpc,
     sessionId: string,
@@ -703,7 +669,6 @@ export async function createAgyAgent(command = "agy"): Promise<Agent> {
     }
   }
 
-  /** 通过临时空会话查询最新模型列表与默认配置；同目录并发去重，且读取或中止后均关闭临时会话。 */
   async function readModelCatalog(
     cwd: string,
     signal: AbortSignal,
@@ -744,7 +709,6 @@ export async function createAgyAgent(command = "agy"): Promise<Agent> {
     return await raceWithSignal(pending, signal);
   }
 
-  /** 拉取全部会话列表，便于按目录过滤、提取项目目录和校验会话归属。 */
   async function fetchAllSessions(signal: AbortSignal) {
     const rpc = await ensureRpc(signal);
     const all: z.infer<typeof sessionListSchema>["sessions"] = [];
@@ -764,7 +728,6 @@ export async function createAgyAgent(command = "agy"): Promise<Agent> {
     return all;
   }
 
-  /** 单次拉取会话列表并校验归属，同时区分服务端持久化会话与内存新建占位会话。 */
   async function lookupSession(
     cwd: string,
     sessionId: string,
@@ -806,7 +769,6 @@ export async function createAgyAgent(command = "agy"): Promise<Agent> {
     }
   }
 
-  /** 按目录校验并返回会话摘要，同时兼容尚未持久化的新建空会话。 */
   async function readSession(
     cwd: string,
     sessionId: string,
@@ -939,7 +901,6 @@ export async function createAgyAgent(command = "agy"): Promise<Agent> {
         const collectUpdate = (update: z.infer<typeof sessionUpdateSchema>["update"]) => {
           const text = update.content?.type === "text" ? update.content.text : undefined;
           if (update.sessionUpdate === "user_message_chunk") {
-            /** 纯图片/附件用户输入仍需开启新轮次，防止后续回复合并进上一轮。 */
             const chunk = text || (update.content ? "(Attachment input)" : "");
             if (!chunk) return;
             if (lastEventKind === "user" && turns.length) {
@@ -969,7 +930,6 @@ export async function createAgyAgent(command = "agy"): Promise<Agent> {
           }
         };
 
-        /** 统一使用独立只读子进程回放历史，彻底隔离并发 /last、活动任务流式输出与会话关闭。 */
         signal.throwIfAborted();
         let isolatedRpc: AgyRpc | undefined;
         const onAbort = () => {
@@ -1015,7 +975,6 @@ export async function createAgyAgent(command = "agy"): Promise<Agent> {
           initialRunningTask ??
           [...tasks.values()].find((task) => task.sessionId === sessionId && task.promptDispatched);
         const running = Boolean(runningTask);
-        /** 仅当末尾轮次尚未产生回复或与当前运行中提示匹配时剔除，避免新轮次未落盘时误删历史。 */
         const lastTurn = turns.at(-1);
         const activePrompt = runningTask?.activePrompt?.trim();
         const shouldDropLast = Boolean(
@@ -1160,7 +1119,6 @@ export async function createAgyAgent(command = "agy"): Promise<Agent> {
 
     async run(input) {
       if (tasks.has(input.taskId)) throw new AgentError("Antigravity task is already running.");
-      /** ACP 服务随 Tellrun 进程退出；重启后的旧轮次不自动重跑，提示查看 /last。 */
       if (input.runId) {
         return {
           status: "interrupted",
@@ -1202,14 +1160,12 @@ export async function createAgyAgent(command = "agy"): Promise<Agent> {
       const queuedPrompts: { blocks: AgyContentBlock[]; text: string }[] = [];
       let disconnectedReason: string | undefined;
 
-      /** 输出按用户输入分段，与 Telegram 原地预览更新对齐。 */
       function formatOutput(): AgentMessage[] {
         return segments
           .filter((segment) => segment.text.trim())
           .map((segment) => ({ id: segment.id, text: segment.text }));
       }
 
-      /** 构造终态结果；带通知时附加到最后一段正文之前。 */
       function buildResult(status: AgentResult["status"], notice: string): AgentResult {
         const output = formatOutput();
         return {
@@ -1231,7 +1187,6 @@ export async function createAgyAgent(command = "agy"): Promise<Agent> {
         };
       }
 
-      /** 只接受第一个终态，避免迟到事件或定时器覆盖已确认结果。 */
       function finish(result?: AgentResult) {
         if (settled) return;
         settled = true;
@@ -1242,13 +1197,11 @@ export async function createAgyAgent(command = "agy"): Promise<Agent> {
         completed.resolve(result);
       }
 
-      /** 回调写盘或运行时故障转为受控中断终态，交由核心层优雅收尾。 */
       function fail(notice: string) {
         if (settled) return;
         finish(buildResult("interrupted", notice));
       }
 
-      /** 首段即时发送，后续增量按 1 秒窗口节流合并。 */
       function publishPreview() {
         if (settled || controller.signal.aborted || previewTimer) return;
         if (Date.now() < nextPreviewAt) {
@@ -1268,28 +1221,22 @@ export async function createAgyAgent(command = "agy"): Promise<Agent> {
         input.onText(output);
       }
 
-      /** 释放未应答权限请求；disconnect 路径不写状态盘，避免存储故障打断服务关停。 */
       function cancelPendingInteractions(reason: string, notifyState: boolean) {
         for (const [id, pending] of [...interactions]) {
           interactions.delete(id);
           if (rpc?.alive) {
             try {
               rpc.respond(pending.requestId, { outcome: { outcome: "cancelled" } });
-            } catch {
-              /** 连接已断开时忽略写入异常。 */
-            }
+            } catch {}
           }
           if (notifyState) {
             try {
               input.onInteractionClosed(id, reason);
-            } catch {
-              /** 存储不可用时不阻断任务清理或服务关停。 */
-            }
+            } catch {}
           }
         }
       }
 
-      /** 主提示异常或中断时通知尚未发出的排队追加输入，避免静默丢失。 */
       function notifyUnsentQueuedPrompts(reason: string) {
         if (!queuedPrompts.length) return;
         const count = queuedPrompts.length;
@@ -1300,12 +1247,9 @@ export async function createAgyAgent(command = "agy"): Promise<Agent> {
               ? `1 follow-up message was not sent (${reason}). Resend it if still needed.`
               : `${count} follow-up messages were not sent (${reason}). Resend them if still needed.`,
           );
-        } catch {
-          /** 存储不可用时不阻断任务收尾。 */
-        }
+        } catch {}
       }
 
-      /** 恢复已有 ACP 会话并做响应校验与目录合并缓存。 */
       async function resumeExistingSession(activeRpc: AgyRpc, targetSessionId: string) {
         const resumed = sessionResumeSchema.parse(
           await controlRequest(
@@ -1329,7 +1273,6 @@ export async function createAgyAgent(command = "agy"): Promise<Agent> {
         previewTimer = undefined;
         if (settled) return;
         if (controller.signal.reason === "disconnect") {
-          /** 断连只清内存和取消服务端等待，不写状态盘并立刻释放 run()。 */
           cancelPendingInteractions("Service stopping.", false);
           queuedPrompts.length = 0;
           finish();
@@ -1343,9 +1286,7 @@ export async function createAgyAgent(command = "agy"): Promise<Agent> {
         if (rpc?.alive && sessionId) {
           try {
             rpc.notify("session/cancel", { sessionId });
-          } catch {
-            /** 忽略取消时的管道异常。 */
-          }
+          } catch {}
           const activeRpc = rpc;
           const activeSessionId = sessionId;
           interruptTimer = setTimeout(() => {
@@ -1392,7 +1333,6 @@ export async function createAgyAgent(command = "agy"): Promise<Agent> {
         }
         runtime.sessionId = sessionId;
 
-        /** 若复用已打开缓存但服务端已回收旧会话，自动清理缓存并补做一次 session/resume 自愈。 */
         let verifiedOpen = !wasAlreadyOpen;
         async function withOpenSessionRetry<T>(operation: () => Promise<T>): Promise<T> {
           try {
@@ -1417,7 +1357,6 @@ export async function createAgyAgent(command = "agy"): Promise<Agent> {
           }
         }
 
-        /** 仅在用户通过 /permissions 显式指定权限模式时覆盖；未选时沿用 agy 官方默认模式。 */
         if (explicitModeId) {
           const activeRpcForMode = rpc;
           const activeSessionIdForMode = sessionId;
@@ -1525,15 +1464,11 @@ export async function createAgyAgent(command = "agy"): Promise<Agent> {
               if (message.method === "session/request_permission") {
                 try {
                   rpc?.respond(message.id, { outcome: { outcome: "cancelled" } });
-                } catch {
-                  /** 忽略断连时的写入异常。 */
-                }
+                } catch {}
               } else {
                 try {
                   rpc?.respondError(message.id, -32603, "Internal client error.");
-                } catch {
-                  /** 忽略断连时的写入异常。 */
-                }
+                } catch {}
               }
               fail(
                 "Antigravity response or state save failed. Task interrupted; check CLI version and storage.",
@@ -1605,12 +1540,10 @@ export async function createAgyAgent(command = "agy"): Promise<Agent> {
         dispatched = true;
         runtime.promptDispatched = true;
         runtime.activePrompt = initialText;
-        /** 发送首条提示后移除未持久化占位记录，由服务端会话列表接管。 */
         createdSessions.delete(sessionId);
 
         const activeRpc = rpc;
         const activeSessionId = sessionId;
-        /** 同一会话串行驱动主提示与排队补充提示，彻底避免并发 session/prompt 与分段错乱。 */
         void (async () => {
           let current:
             | { blocks: AgyContentBlock[]; text: string; isFollowUp: boolean }
@@ -1645,9 +1578,7 @@ export async function createAgyAgent(command = "agy"): Promise<Agent> {
                 if (current.isFollowUp) {
                   try {
                     input.onNotice("Antigravity refused a follow-up message.");
-                  } catch {
-                    /** 存储不可用时交由终态保存触发受控关停。 */
-                  }
+                  } catch {}
                   notifyUnsentQueuedPrompts("previous follow-up refused");
                   finish(buildResult("completed", ""));
                   return;
@@ -1691,7 +1622,6 @@ export async function createAgyAgent(command = "agy"): Promise<Agent> {
                 );
                 return;
               }
-              /** 未传 mode/model 且直接复用 openSessions 时，若首条 prompt 因旧会话失效被拒则自动 resume 重试一次。 */
               if (
                 !current.isFollowUp &&
                 input.sessionId &&
@@ -1705,9 +1635,7 @@ export async function createAgyAgent(command = "agy"): Promise<Agent> {
                   await resumeExistingSession(activeRpc, activeSessionId);
                   verifiedOpen = true;
                   continue;
-                } catch {
-                  /** 自愈失败则沿用正常错误收尾。 */
-                }
+                } catch {}
               }
               if (current.isFollowUp) {
                 const notice =
@@ -1716,9 +1644,7 @@ export async function createAgyAgent(command = "agy"): Promise<Agent> {
                     : "A follow-up message failed in Antigravity. Previous reply was kept.";
                 try {
                   input.onNotice(notice);
-                } catch {
-                  /** 存储不可用时交由终态保存触发受控关停。 */
-                }
+                } catch {}
                 notifyUnsentQueuedPrompts("previous follow-up failed");
                 finish(buildResult("completed", ""));
                 return;
@@ -1810,18 +1736,14 @@ export async function createAgyAgent(command = "agy"): Promise<Agent> {
       if (taskId !== undefined) {
         try {
           tasks.get(taskId)?.controller.abort("disconnect");
-        } catch {
-          /** 断连清理不向外抛错。 */
-        }
+        } catch {}
         return;
       }
       rpcGeneration += 1;
       for (const task of [...tasks.values()]) {
         try {
           task.controller.abort("disconnect");
-        } catch {
-          /** 确保单个任务异常不阻断全局清理与子进程关闭。 */
-        }
+        } catch {}
       }
       startingRpc = undefined;
       pendingInitRpc?.close("Tellrun disconnected.");

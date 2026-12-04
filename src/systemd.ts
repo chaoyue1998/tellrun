@@ -15,10 +15,8 @@ import { promisify } from "node:util";
 import { appDirectory, configuredAgents, loadConfig } from "./config.js";
 import type { ServiceAction, ServiceOptions } from "./service.js";
 
-/** 所有后台命令使用同一个用户服务名，服务定义与配置一起保存。 */
 const unit = "tellrun.service";
 
-/** 调用用户服务管理器；只输出固定诊断，避免转发可能包含凭据的原始错误。 */
 async function systemctl(...args: string[]) {
   try {
     const { stdout } = await promisify(execFile)("systemctl", ["--user", "--no-pager", ...args], {
@@ -42,9 +40,7 @@ async function systemctl(...args: string[]) {
   }
 }
 
-/** CLI 与配置向导共用后台生命周期；不加载运行状态或 Telegram 业务入口。 */
 export async function manageSystemdService(action: ServiceAction, options: ServiceOptions) {
-  /** 系统未运行 systemd 且没有服务定义或注册链接时，卸载无需连接服务管理器。 */
   if (action === "uninstall" && !existsSync("/run/systemd/system")) {
     const userUnits = join(
       process.env.XDG_CONFIG_HOME || join(homedir(), ".config"),
@@ -56,7 +52,6 @@ export async function manageSystemdService(action: ServiceAction, options: Servi
       join(userUnits, unit),
       join(userUnits, "default.target.wants", unit),
     ];
-    /** lstat 同时检查失效链接，避免把残留的自启入口当作从未安装。 */
     if (!serviceFiles.some((path) => lstatSync(path, { throwIfNoEntry: false }))) {
       console.log("No systemd service installed.");
       return;
@@ -121,7 +116,6 @@ export async function manageSystemdService(action: ServiceAction, options: Servi
     return;
   }
 
-  /** 服务不能依赖当前终端临时提供的凭据或相对 Agent 路径。 */
   const config = loadConfig({});
   for (const entry of configuredAgents(config)) {
     if (!isAbsolute(entry.path) || !existsSync(entry.path)) {
@@ -132,7 +126,6 @@ export async function manageSystemdService(action: ServiceAction, options: Servi
   if (!existsSync(entry))
     throw new Error("CLI build missing. Run npm run build, then node dist/cli.js.");
 
-  /** linger 保证退出 SSH 后用户服务管理器仍然存活；失败时不宣称后台设置成功。 */
   try {
     let linger = await promisify(execFile)(
       "loginctl",
@@ -160,7 +153,6 @@ export async function manageSystemdService(action: ServiceAction, options: Servi
   chmodSync(appDirectory, 0o700);
   const temporary = join(appDirectory, `${unit}.${process.pid}.tmp`);
   try {
-    /** 引号保留路径中的空格，转义 %，并用 : 禁止 systemd 对 $ 做变量展开。 */
     writeFileSync(
       temporary,
       [

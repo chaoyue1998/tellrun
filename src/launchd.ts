@@ -19,10 +19,8 @@ import { appDirectory, configuredAgents, loadConfig } from "./config.js";
 import type { ServiceAction, ServiceOptions } from "./service.js";
 import { acquireLock } from "./storage/lock.js";
 
-/** 当前用户的服务标识；登录入口只链接到本应用保存的定义。 */
 const label = "io.github.chaoyue1998.tellrun";
 
-/** 只把明确不存在的服务或登录域视为未加载，不转发原始系统错误。 */
 async function launchctl(...args: string[]) {
   try {
     const { stdout } = await promisify(execFile)("/bin/launchctl", args, {
@@ -43,7 +41,6 @@ async function launchctl(...args: string[]) {
   }
 }
 
-/** 使用 GUI 登录域运行用户服务；退出终端不停止，注销用户后由 launchd 停止。 */
 export async function manageLaunchdService(action: ServiceAction, options: ServiceOptions) {
   const domain = `gui/${process.getuid?.()}`;
   const target = `${domain}/${label}`;
@@ -74,7 +71,6 @@ export async function manageLaunchdService(action: ServiceAction, options: Servi
     return;
   }
 
-  /** 启停操作串行，避免并发重启删除另一进程刚写入的就绪标记。 */
   let release: (() => void) | undefined;
   if (action !== "status") {
     mkdirSync(appDirectory, { recursive: true, mode: 0o700 });
@@ -97,7 +93,6 @@ export async function manageLaunchdService(action: ServiceAction, options: Servi
     const state = await launchctl("print", target);
     const pid = Number(state?.match(/^\tpid = (\d+)$/m)?.[1] ?? 0);
 
-    /** 进程存在不代表连接成功；就绪标记必须属于 launchd 当前报告的 PID。 */
     function ready(currentPid: number) {
       if (!currentPid) return false;
       try {
@@ -115,7 +110,6 @@ export async function manageLaunchdService(action: ServiceAction, options: Servi
       return;
     }
 
-    /** bootout 阻止故障重启，再等待旧进程实际退出，确保重新启动时不会争抢状态锁。 */
     async function unload() {
       if (state) await launchctl("bootout", target);
       const deadline = Date.now() + 50_000;
@@ -157,7 +151,6 @@ export async function manageLaunchdService(action: ServiceAction, options: Servi
 
     const temporary = `${plist}.${process.pid}.tmp`;
     try {
-      /** 原生 plutil 转义 XML 路径；凭据留在 config.json，不写入参数或服务环境。 */
       writeFileSync(
         temporary,
         JSON.stringify({
@@ -211,11 +204,9 @@ export async function manageLaunchdService(action: ServiceAction, options: Servi
       await launchctl("bootstrap", domain, plist);
     }
 
-    /** 等待初始化只读取状态，提前释放控制锁，允许另一终端停止尚未就绪的服务。 */
     release?.();
     release = undefined;
 
-    /** 最多等待一分钟初始化；旧标记或仅有 PID 都不能作为启动成功的依据。 */
     const deadline = Date.now() + 60_000;
     while (Date.now() < deadline) {
       const current = await launchctl("print", target);

@@ -5,7 +5,6 @@ import { type State, stateSchema } from "../core/schema.js";
 import { writeJson } from "./json.js";
 import { acquireLock } from "./lock.js";
 
-/** 取得单实例锁并加载文件；缺失时交由核心层创建初始业务状态。 */
 export function openStore(path = join(appDirectory, "state.json")) {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   if (dirname(path) === appDirectory) chmodSync(appDirectory, 0o700);
@@ -28,7 +27,6 @@ export function openStore(path = join(appDirectory, "state.json")) {
 
     return {
       initialState,
-      /** 校验后原子替换完整快照；写入失败后拒绝继续保存，避免内存与文件分歧。 */
       save(state: State) {
         if (!usable) throw new Error("State storage unavailable. Restart the service.");
         state = stateSchema.parse(state);
@@ -42,7 +40,6 @@ export function openStore(path = join(appDirectory, "state.json")) {
           );
         }
       },
-      /** 由组装入口等待业务循环退出后释放锁，核心层不管理文件生命周期。 */
       close() {
         usable = false;
         release();
@@ -54,5 +51,4 @@ export function openStore(path = join(appDirectory, "state.json")) {
   }
 }
 
-/** 文件生命周期接口，不包含任务、交互或消息操作。 */
 export type Store = ReturnType<typeof openStore>;

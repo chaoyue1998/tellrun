@@ -6,19 +6,15 @@ import { AttachmentError, maxAttachmentBytes } from "../core/attachments.js";
 import type { AgentAttachment, Attachment } from "../core/types.js";
 import { createAttachmentLoader } from "../storage/attachments.js";
 
-/** Telegram 照片上传上限为 10 MB；更大的图片按文件发送。 */
 const maxPhotoBytes = 10 * 1024 * 1024;
-/** Telegram 官方 Bot API 的单文件上传上限。 */
 const maxUploadBytes = 50 * 1024 * 1024;
 
-/** 直接上传 Agent 产物；图片格式或尺寸被拒绝时改发原文件，不额外保存副本。 */
 export async function sendTelegramAttachment(
   api: Pick<Api, "sendPhoto" | "sendDocument">,
   chatId: string,
   attachment: AgentAttachment,
   caption = "",
 ) {
-  /** 并发任务的附件通过简短说明保留来源，截断到 Telegram 允许的长度。 */
   const options = { caption: [...caption].slice(0, 1024).join("") };
   const [file] = await Promise.all([
     stat(attachment.path),
@@ -33,14 +29,12 @@ export async function sendTelegramAttachment(
     try {
       return await api.sendPhoto(chatId, new InputFile(attachment.path, attachment.name), options);
     } catch (error) {
-      /** 网络错误和限流由持久化队列重试；仅照片被拒绝时尝试文件上传。 */
       if (!(error instanceof GrammyError && error.error_code === 400)) throw error;
     }
   }
   return api.sendDocument(chatId, new InputFile(attachment.path, attachment.name), options);
 }
 
-/** Telegram 每条消息只有一个附件；photo 数组是同一图片的不同尺寸。 */
 export function telegramAttachments(message: {
   photo?: { file_id: string; file_size?: number; width: number; height: number }[];
   document?: { file_id: string; file_size?: number; file_name?: string };
@@ -66,7 +60,6 @@ export function telegramAttachments(message: {
     : [];
 }
 
-/** 复用 Telegram 连接的代理和凭据；下载链接只存在于传输层，不写入状态或回复。 */
 export function createTelegramAttachmentLoader(
   api: Pick<Api, "getFile">,
   token: string,

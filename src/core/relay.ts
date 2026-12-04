@@ -18,7 +18,6 @@ import type {
 } from "./types.js";
 import { AgentError, listPageSize } from "./types.js";
 
-/** 将配额重置时间戳格式化为相对倒计时与本地时刻。 */
 function formatResetTime(resetsAt: number, now = Date.now()) {
   const diffMins = Math.max(0, Math.round((resetsAt - now) / 60_000));
   let relative: string;
@@ -44,7 +43,6 @@ function formatResetTime(resetsAt: number, now = Date.now()) {
   return `resets ${relative} · ${timestamp}`;
 }
 
-/** 将通用 AgentUsage 格式化为适合移动端阅读的文本块。 */
 function formatUsageReport(agentName: string, usage: AgentUsage) {
   const header = [
     `Usage · ${agentName}`,
@@ -71,30 +69,22 @@ function formatUsageReport(agentName: string, usage: AgentUsage) {
     : `${header}\nNo usage data reported.`;
 }
 
-/** 接收消息只保存必要状态；不同 Agent 与不同会话并发执行，控制命令始终可用。 */
 export function createRelayService(options: {
   state: CoreState;
   agents: AgentRegistry;
   updates: UpdateChecker;
   prepareAttachments: AttachmentLoader;
-  /** 请求落盘后同步关闭连接；不支持进程替换的平台不提供重启入口。 */
   restart: (() => void) | undefined;
 }) {
   let stopping = false;
-  /** 程序自升级期间暂缓新任务、定时任务和并发升级，完成后无缝重启加载新版本。 */
   let updating = false;
-  /** 每项任务独立准备附件并等待结束，取消时只操作对应任务及其所属 Agent。 */
   const runningTasks = new Map<
     number,
     { agent: Agent; preparation: AbortController; promise: Promise<void> }
   >();
-  /** 菜单和会话控制独立于任务，关停时取消请求并等待退出后再关闭存储。 */
   const modelLoading = new AbortController();
-  /** 状态与会话请求立即执行；工作循环统一接收结果并等待退出。 */
   const controlQueries: Promise<void>[] = [];
-  /** 会话变更确认前暂缓新任务，避免接口等待期间把消息发往旧会话。 */
   const changingSessions = new Set<number>();
-  /** 状态查询与历史结果共用面向用户的状态名称。 */
   const statuses = {
     queued: "Queued",
     preparing: "Downloading attachments",
@@ -108,7 +98,6 @@ export function createRelayService(options: {
   };
   options.state.recoverTasks();
 
-  /** 列表与翻页共用独立查询；只把仍有效的结果交回菜单事务。 */
   async function loadListPage(query: {
     channelId: number;
     kind: "session" | "cwd";
@@ -135,9 +124,7 @@ export function createRelayService(options: {
     let result: AgentSessionPage | undefined;
     try {
       result = await agent.listSessions(query.cwd, modelLoading.signal, query.cursor);
-    } catch {
-      /** 失败由菜单保留原页并统一提示；状态写入异常仍交给工作循环处理。 */
-    }
+    } catch {}
     if (!stopping)
       options.state.fillSessions(
         query.channelId,
@@ -148,7 +135,6 @@ export function createRelayService(options: {
       );
   }
 
-  /** 单项执行固定任务快照，输入、交互与附件控制都按任务及其所属 Agent 隔离。 */
   async function executeTask(
     task: NonNullable<ReturnType<CoreState["claimTask"]>>,
     taskAgent: Agent,
@@ -212,7 +198,6 @@ export function createRelayService(options: {
         finished = true;
         preparing.abort();
       });
-    /** 补充输入独立于入站处理和任务完成等待，慢 RPC 不阻塞 /status 与 /interrupt。 */
     const steering = (async () => {
       while (!finished && !stopping) {
         const input = options.state.claimTaskInput(task.id);
@@ -236,7 +221,6 @@ export function createRelayService(options: {
         options.state.finishTaskInput(task.id, input.index, error);
       }
     })();
-    /** 交互提交独立于慢速补充 RPC；停止、服务端解决和用户选择之间至多提交一次。 */
     const answering = (async () => {
       while (!finished && !stopping) {
         const interaction = options.state.claimInteraction(task.id);
@@ -269,7 +253,6 @@ export function createRelayService(options: {
   }
 
   return {
-    /** 返回前保存消息和必要回复；重复事件直接忽略，不重新执行控制或任务。 */
     async handleMessage(message: IncomingMessage) {
       if (stopping) throw new Error("Service stopping. Message not accepted.");
       let controlQuery: (() => Promise<void>) | undefined;
@@ -318,7 +301,6 @@ export function createRelayService(options: {
           controlQuery = () => loadListPage(query);
           return "Loading list.";
         }
-        /** 手动路径和菜单选择共用校验；目录按钮只能选择当前消息这一页保存的路径。 */
         if (
           message.content.type === "cwd" ||
           (message.content.type === "command" &&
@@ -367,7 +349,6 @@ export function createRelayService(options: {
             ? "Directory saved."
             : `Directory: ${cwd}\nSend a task to ${currentAgent.name}.`;
         }
-        /** 新建命令和会话按钮共用切换保护，仅在接口确认后保存选择。 */
         if (
           message.content.type === "session" ||
           (message.content.type === "command" && message.content.name === "new")
@@ -403,7 +384,6 @@ export function createRelayService(options: {
             } finally {
               changingSessions.delete(channel.id);
             }
-            /** 接口成功后才更新绑定；若期间已切换 Agent，则不覆盖新 Agent 的会话选择。 */
             if (!stopping)
               options.state.setSession(
                 snapshot.id,
@@ -463,11 +443,9 @@ export function createRelayService(options: {
               options.state.openMenu(channel.id, "permissions", currentAgent.permissionModes);
               return;
             case "status": {
-              /** 查询期间保存请求时的选择，后续切换不会改写这次状态快照。 */
               const snapshot = structuredClone(channel);
               const statusAgent = options.agents.resolve(snapshot.agent);
               controlQuery = async () => {
-                /** 未选择时读取有效配置；读取失败仅回退到明确保存的模型与档位。 */
                 const describe = async (
                   targetAgent: Agent,
                   selection: Pick<typeof snapshot, "cwd" | "model" | "reasoningEffort">,
@@ -488,7 +466,6 @@ export function createRelayService(options: {
                       : undefined;
                   }
                 };
-                /** 按各自 Agent 与目录读取与 /list 一致的会话名称；单项失败不影响其余状态。 */
                 const describeSession = async (
                   targetAgent: Agent,
                   selection: Pick<typeof snapshot, "cwd" | "sessionId">,
@@ -524,7 +501,6 @@ export function createRelayService(options: {
                     ),
                   ]);
                 if (stopping) return;
-                /** 同一模型的不同推理档位也需要区分当前选择与执行中的任务。 */
                 const showTaskModel =
                   taskDiffers &&
                   (!model ||
@@ -537,14 +513,12 @@ export function createRelayService(options: {
                       ? `${value.label} · ${value.reasoningEffort}`
                       : value.label
                     : "Unavailable (check /model)";
-                /** 仅在检查失败或发现更新时附加提示，最新版只显示版本号。 */
                 const versionSuffix = !update
                   ? " (update check unavailable; check network or proxy)"
                   : update.available
                     ? ` (update available: ${update.latest})`
                     : "";
                 const upgradeHint = update?.available ? "\n\nSend /update to upgrade Tellrun." : "";
-                /** 当前选择与其他运行任务分别展示，所有信息取自命令接收时的快照。 */
                 const otherTaskDetails = otherTasks
                   .map((item, index) => {
                     const itemAgent = options.agents.resolve(item.agent);
@@ -562,7 +536,6 @@ export function createRelayService(options: {
                       .join("\n");
                   })
                   .join("\n\n");
-                /** 权限选择与任务快照沿用同一显示规则；已有会话未显式指定时沿用会话原权限。 */
                 const formatPermissions = (mode: string | null, hasSession: boolean) =>
                   statusAgent.permissionModes.find((option) => option.id === mode)?.label ??
                   mode ??
@@ -658,7 +631,6 @@ export function createRelayService(options: {
               if (updating) return "Tellrun update is already in progress.";
               if (tasks.length) return "Wait for all tasks to finish, then send /update.";
               const snapshot = structuredClone(channel);
-              /** 由程序自身检查、安装并校验新版本，再原地重启，不依赖任何 Coding Agent。 */
               controlQuery = async () => {
                 updating = true;
                 try {
@@ -698,7 +670,6 @@ export function createRelayService(options: {
                     );
                     return;
                   }
-                  /** 确认回复落盘后立即触发进程替换，由新版本启动并连上 Telegram 后发出。 */
                   options.state.reply(
                     snapshot.id,
                     `Tellrun updated (${outcome.previous} → ${outcome.current}) and restarted. Session and task state preserved.`,
@@ -714,7 +685,6 @@ export function createRelayService(options: {
               if (message.content.args) return "Use /restart without arguments.";
               if (!options.restart)
                 return "Restart is unavailable on this platform. Restart Tellrun from the terminal.";
-              /** 事务完成后同步停止发送；这条回复由重启并连接成功后的发送循环投递。 */
               controlQuery = async () => options.restart?.();
               return "Tellrun restarted. Configuration reloaded; session and task state preserved.";
             case "cwd": {
@@ -736,7 +706,6 @@ export function createRelayService(options: {
               interruptedTask = { id: task.id, agentId: task.agent };
               return `Interrupt requested for task #${task.id}. You can send another message when it ends.`;
             case "last": {
-              /** 数量只接受正整数；不传时保留最近一条的行为。 */
               const count = message.content.args ? Number(message.content.args) : 1;
               if (
                 (message.content.args && !/^\d+$/u.test(message.content.args)) ||
@@ -746,7 +715,6 @@ export function createRelayService(options: {
                 return "Use /last [count], where count is a positive integer.";
               if (!channel.sessionId)
                 return `No session selected yet.${task ? `\nCurrent task #${task.id}: ${statuses[task.status]}. Use /status to check progress.` : " Choose one with /list or create one with /new."}`;
-              /** 慢查询固定命令接收时的 Agent 与会话，后续切换不影响本次查询。 */
               const snapshot = { ...channel, sessionId: channel.sessionId };
               const historyAgent = options.agents.resolve(snapshot.agent);
               controlQuery = async () => {
@@ -775,7 +743,6 @@ export function createRelayService(options: {
                   );
                   return;
                 }
-                /** 最近记录按时间正序发送，序号从 1 开始且仅用于本次查询。 */
                 for (const [index, last] of results.toReversed().entries())
                   options.state.reply(
                     snapshot.id,
@@ -809,14 +776,11 @@ export function createRelayService(options: {
         }
         options.state.createTask(channel, message.content.text, attachments);
       });
-      /** 只有入站去重记录保存成功后才执行；重复事件不会重复切换会话或重启。 */
       if (controlQuery) {
         const query = controlQuery();
         controlQueries.push(query);
-        /** 错误由工作循环等待原 Promise 时传播，提前标记避免未处理拒绝。 */
         void query.catch(() => {});
       }
-      /** 中断命令的状态落盘后才影响运行时。 */
       if (interruptedTask !== undefined) {
         runningTasks.get(interruptedTask.id)?.preparation.abort();
         (
@@ -825,7 +789,6 @@ export function createRelayService(options: {
       }
       return reply;
     },
-    /** 模型、状态和会话请求不占用入站或任务循环，关停后丢弃迟到结果。 */
     async loadModels(source: Pick<ChannelIdentity, "platform" | "accountId" | "userId">) {
       try {
         while (!stopping) {
@@ -840,7 +803,6 @@ export function createRelayService(options: {
             continue;
           }
           const menuAgent = options.agents.resolve(menu.agent);
-          /** 配置与目录独立查询；无法解析当前选择时仍可展示可用的模型按钮。 */
           const [models, current] = await Promise.all([
             menuAgent.listModels(menu.cwd, modelLoading.signal).catch(() => undefined),
             menuAgent.describeModel(menu.cwd, menu, modelLoading.signal).catch(() => undefined),
@@ -852,7 +814,6 @@ export function createRelayService(options: {
         await Promise.allSettled(controlQueries);
       }
     },
-    /** 调度独立于执行和菜单查询；启动先跳过离线时段，再按持久化时间触发。 */
     async schedule(source: Pick<ChannelIdentity, "platform" | "accountId" | "userId">) {
       if (stopping) return;
       options.state.recoverCrons(source);
@@ -861,7 +822,6 @@ export function createRelayService(options: {
         await setTimeout(1_000);
       }
     },
-    /** 领取后立即启动独立执行，不等待其他 Agent 或会话；退出前收齐所有工作循环。 */
     async run(source: Pick<ChannelIdentity, "platform" | "accountId" | "userId">) {
       let failure: { error: unknown } | undefined;
       try {
@@ -898,7 +858,6 @@ export function createRelayService(options: {
       }
       if (failure) throw failure.error;
     },
-    /** 服务退出只断开客户端；各 Agent 按各自生命周期清理连接。 */
     stop() {
       stopping = true;
       modelLoading.abort();

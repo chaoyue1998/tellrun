@@ -8,7 +8,6 @@ import type {
 } from "./types.js";
 import { listPageSize } from "./types.js";
 
-/** 菜单规则共用业务事务与回复入队；不直接读写文件或调用 IM。 */
 export function createMenus(context: {
   read: () => Pick<State, "channels" | "outbox">;
   update: <T>(action: () => T) => T;
@@ -27,7 +26,6 @@ export function createMenus(context: {
     >,
   ) => void;
 }) {
-  /** 清理旧按钮；正在原地更新的消息保留，由下一阶段或确认结果替换。 */
   function closeMenu(
     channelId: number,
     key: "permissionMenu" | "modelMenu" | "agentMenu" | "sessionMenu" | "cwdMenu",
@@ -53,7 +51,6 @@ export function createMenus(context: {
     channel[key] = null;
   }
 
-  /** 两类列表共用原消息更新；目录页数来自快照，会话页数由游标逐步发现。 */
   function replyListPage(channelId: number, kind: "session" | "cwd") {
     const channel = context.read().channels.find((item) => item.id === channelId);
     const menu = kind === "session" ? channel?.sessionMenu : channel?.cwdMenu;
@@ -72,7 +69,6 @@ export function createMenus(context: {
 
   return {
     closeMenu,
-    /** 打开列表时重新读取首页，旧列表和尚未完成的查询同时失效。 */
     openList(channelId: number, kind: "session" | "cwd") {
       return context.update(() => {
         const channel = context.read().channels.find((item) => item.id === channelId);
@@ -99,7 +95,6 @@ export function createMenus(context: {
         };
       });
     },
-    /** 一次只接收相邻页请求；重复点击和伪造的菜单、消息或页码不会触发查询。 */
     turnListPage(
       channelId: number,
       content: Extract<IncomingMessage["content"], { type: "sessionPage" | "cwdPage" }>,
@@ -148,7 +143,6 @@ export function createMenus(context: {
         };
       });
     },
-    /** 查询成功后才替换原页；菜单失效时丢弃迟到结果，失败时允许重试当前按钮。 */
     fillSessions(
       channelId: number,
       id: string,
@@ -178,13 +172,11 @@ export function createMenus(context: {
           ...session,
           label: `${session.id === channel.sessionId ? "✓ " : ""}${session.label}`,
         }));
-        /** 后退后重新沿最新游标向前读取，避免使用已失效的后续页边界。 */
         current.cursors = current.cursors.slice(0, page + 1);
         if (result.nextCursor) current.cursors.push(result.nextCursor);
         replyListPage(channelId, "session");
       });
     },
-    /** 目录只查询一次；当前目录置顶，其余按最近使用顺序分页，迟到结果不覆盖新菜单。 */
     fillDirectories(
       channelId: number,
       id: string,
@@ -212,7 +204,6 @@ export function createMenus(context: {
         replyListPage(channelId, "cwd");
       });
     },
-    /** 权限与 Agent 菜单直接展示；模型菜单先保存查询意图，由独立循环补齐选项。 */
     openMenu(
       channelId: number,
       kind: "permissions" | "model" | "agent",
@@ -264,7 +255,6 @@ export function createMenus(context: {
         );
       });
     },
-    /** 只读取本实例处于 loading 阶段的菜单，模型与推理选择不会重复查询。 */
     pendingModels(source: Pick<ChannelIdentity, "platform" | "accountId" | "userId">) {
       const channel = context
         .read()
@@ -286,7 +276,6 @@ export function createMenus(context: {
           reasoningEffort: channel.reasoningEffort,
         };
     },
-    /** 新菜单、换目录和过期后丢弃旧查询；失败时保留原模型选择。 */
     fillModels(
       channelId: number,
       id: string,
@@ -299,7 +288,6 @@ export function createMenus(context: {
         const channel = context.read().channels.find((channel) => channel.id === channelId);
         if (!channel?.modelMenu) return;
         closeMenu(channelId, "modelMenu");
-        /** 有效配置只用于展示；查询失败时仅回退到已保存的手动选择。 */
         const text = current
           ? `Current: ${current.label}${current.reasoningEffort ? ` · ${current.reasoningEffort}` : ""}`
           : channel.model
@@ -320,7 +308,6 @@ export function createMenus(context: {
         context.enqueueReply(channelId, text, { modelMenuId: id });
       });
     },
-    /** 校验聊天、原消息、菜单和有效期；选择不改变已提交任务的快照。 */
     chooseOption(
       channelId: number,
       content: Extract<IncomingMessage["content"], { type: "permissions" | "model" | "agent" }>,
@@ -362,10 +349,8 @@ export function createMenus(context: {
               ? current.modelMenu.options[content.optionIndex]
               : undefined;
           if (model?.reasoningEfforts.length) {
-            /** 第二步更换菜单 ID，旧模型按钮不能被当作推理档位重复提交。 */
             closeMenu(channelId, key, content.messageId);
             const text = `Model: ${model.label}\nChoose reasoning`;
-            /** 仅标记 Codex 明确返回的默认档位，AGY 的推断值不用于标注。 */
             const defaultEffort = current.agent === "codex" ? model.defaultReasoningEffort : null;
             current.modelMenu = {
               stage: "reasoning",
@@ -376,7 +361,6 @@ export function createMenus(context: {
                 id: effort.id,
                 label: `${effort.id}${effort.id === defaultEffort ? " (default)" : ""}`,
               })),
-              /** 原消息已确认归属，编辑回执返回前也能接收新按钮的选择。 */
               messages: [{ messageId: content.messageId, text }],
             };
             context.enqueueReply(channelId, text, {
@@ -385,7 +369,6 @@ export function createMenus(context: {
             });
             return "Choose reasoning effort.";
           }
-          /** 只有选完第二步才一起保存；无推理选项的模型沿用 Agent 配置。 */
           const chosenLabel =
             current.modelMenu?.stage === "reasoning" ? current.modelMenu.model.label : option.label;
           current.model =

@@ -7,14 +7,11 @@ import which from "which";
 import { appDirectory } from "./config.js";
 import { manageService } from "./service.js";
 
-/** 统一移除后台服务；全局安装再卸载 npm 包，源码、本地依赖和用户数据保留。 */
 export async function uninstall() {
   const packageDirectory = realpathSync(fileURLToPath(new URL("../", import.meta.url)));
   const prefix = dirname(dirname(dirname(packageDirectory)));
-  /** Linux、macOS 的 npm 全局包固定放在 <prefix>/lib/node_modules 下。 */
   const globalInstall = packageDirectory === join(prefix, "lib", "node_modules", "tellrun");
 
-  /** 优先使用当前 Node.js 附带的 npm，并让 npm 的 shebang 使用同一 Node.js。 */
   const env = {
     ...process.env,
     PATH: [dirname(process.execPath), process.env.PATH].filter(Boolean).join(delimiter),
@@ -26,7 +23,6 @@ export async function uninstall() {
       throw new Error("npm not found. Install npm, then run tellrun uninstall again.");
     npm = executable;
 
-    /** 全局安装先核对真实包路径；预检失败时不移除服务，也不卸载其他安装。 */
     try {
       const { stdout } = await promisify(execFile)(npm, ["root", "--global", "--prefix", prefix], {
         env,
@@ -45,7 +41,6 @@ export async function uninstall() {
   if (npm) {
     let stderr: string;
     try {
-      /** 强制保留无颜色的警告，避免 silent 配置或 ANSI 转义掩盖 npm 清理失败。 */
       ({ stderr } = await promisify(execFile)(
         npm,
         [
@@ -64,7 +59,6 @@ export async function uninstall() {
         `Service removed, but npm uninstall failed. Check permissions and retry with npm directly; the tellrun command may already be removed.\nInstall prefix: ${prefix}\nData kept at: ${appDirectory}`,
       );
     }
-    /** npm 可能已将包改名为隐藏目录；清理警告不能被原目录消失掩盖。 */
     if (
       lstatSync(packageDirectory, { throwIfNoEntry: false }) ||
       /\bwarn\s+cleanup\b/i.test(stderr)

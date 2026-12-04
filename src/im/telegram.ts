@@ -14,7 +14,6 @@ import {
   telegramAttachments,
 } from "./telegram-files.js";
 
-/** 按会话、任务、配置与计划、维护、帮助排序；菜单与命令识别共用，说明使用英文。 */
 const commands = [
   { command: "agent", description: "Switch active coding agent" },
   { command: "new", description: "Create a new session with an optional name" },
@@ -33,7 +32,6 @@ const commands = [
   { command: "start", description: "Show usage instructions" },
 ];
 
-/** 初始化操作可安全重复；与长轮询一起由连接循环负责退避重试。 */
 const connectionMethods = new Set([
   "getMe",
   "getWebhookInfo",
@@ -41,18 +39,13 @@ const connectionMethods = new Set([
   "setChatMenuButton",
   "getUpdates",
 ]);
-/** 即时提示不重试过期内容，统一使用短超时并随连接关停。 */
 const transientMethods = new Set(["sendChatAction", "answerCallbackQuery"]);
-/** 文件上传需要更长时限，关停时保留队列供下次发送。 */
 const uploadMethods = new Set(["sendPhoto", "sendDocument"]);
-/** 普通连接故障最多退避 30 秒；Telegram 的 retry_after 可以要求等待更久。 */
 const maxConnectionRetryDelayMs = 30_000;
 
-/** Telegram 连接器负责鉴权、消息转换与发送，业务逻辑交给统一处理入口。 */
 export function createTelegramConnection(
   config: Config["telegram"],
   handleMessage: MessageHandler,
-  /** 连接器只确认入站、读取投递状态和保存回执，不直接操作任务、审批或菜单。 */
   state: Pick<
     CoreState,
     | "confirmUpdates"
@@ -67,7 +60,6 @@ export function createTelegramConnection(
   >,
   logger: Logger,
 ) {
-  /** 默认继承终端代理；显式配置使用优先级更高的小写变量，保留 NO_PROXY 规则。 */
   const agent = new Agent({
     keepAlive: true,
     proxyEnv:
@@ -77,14 +69,11 @@ export function createTelegramConnection(
           ? { ...process.env, https_proxy: config.proxyUrl }
           : {},
   });
-  /** 底层时限覆盖最长的附件上传，具体请求仍受下方分类超时限制。 */
   const bot = new Bot(config.token, {
     client: { timeoutSeconds: 65, baseFetchConfig: { agent } },
   });
-  /** 中断初始化、拉取和输入提示；正在处理的消息由 start 等待完成。 */
   const polling = new AbortController();
   let started = false;
-  /** 429 同时暂停文字、附件和即时提示；接收更新不受出站限流阻塞。 */
   let retryAfterAt = 0;
   bot.api.config.use(async (prev, method, payload, signal) => {
     if (connectionMethods.has(method)) return prev(method, payload, signal);
@@ -103,7 +92,6 @@ export function createTelegramConnection(
       );
     return result;
   });
-  /** 连接请求自行重试；输入提示和回调答复不自动重发过期内容。 */
   bot.api.config.use((prev, method, payload, signal) =>
     connectionMethods.has(method) || transientMethods.has(method)
       ? prev(method, payload, signal)
@@ -114,7 +102,6 @@ export function createTelegramConnection(
           signal,
         ),
   );
-  /** Markdown 被拒绝时保留原文；未改变的编辑无需尝试格式降级。 */
   bot.api.config.use(async (prev, method, payload, signal) => {
     const result = await prev(method, payload, signal);
     if (
@@ -136,7 +123,6 @@ export function createTelegramConnection(
       );
     return result;
   });
-  /** 超时覆盖整次调用及重试；signal 使用当前 grammY 请求接口的类型。 */
   bot.api.config.use((prev, method, payload, signal) =>
     prev(
       method,
@@ -161,7 +147,6 @@ export function createTelegramConnection(
     ),
   );
 
-  /** 身份与私聊范围校验必须先于核心层调用。 */
   bot.use(async (ctx, next) => {
     if (ctx.chat?.type === "private" && ctx.from?.id === config.ownerId) {
       await next();
@@ -178,7 +163,6 @@ export function createTelegramConnection(
     const [name, target] = command
       ? (ctx.message.text?.slice(1, command.length).split("@") ?? [])
       : [];
-    /** 问题回复可包含绝对路径等斜杠文本；已知控制命令仍优先处理。 */
     if (
       ctx.message.reply_to_message?.from?.id === ctx.me.id &&
       !commands.some((item) => item.command === name)
@@ -216,11 +200,9 @@ export function createTelegramConnection(
     });
   });
 
-  /** 先保存选择，再关闭客户端等待提示；答复回调失败不能撤销或重发已保存的决定。 */
   bot.on("callback_query:data", async (ctx) => {
     const match = ctx.callbackQuery.data.match(/^i:([0-9a-f-]{36}):(a(\d+)|q(\d+)_(\d+))$/);
     const selection = ctx.callbackQuery.data.match(/^([pmca]):([0-9a-f-]{36}):(\d+)$/);
-    /** 会话按钮作为独立事件交给核心层校验和切换。 */
     const session = ctx.callbackQuery.data.match(/^s:(\S+)$/u);
     const listPage = ctx.callbackQuery.data.match(/^([ld]):([0-9a-f-]{36}):(\d+)$/);
     let reply = "Button expired.";
@@ -272,7 +254,6 @@ export function createTelegramConnection(
                   },
         })) ?? "Received.";
     }
-    /** 回调提示不占用入站循环，慢网络下 /status 和 /interrupt 仍能立即处理。 */
     void ctx.answerCallbackQuery({ text: reply }).catch((error: unknown) => {
       logger.warn(
         { errorType: error instanceof Error ? error.name : "UnknownError" },
@@ -281,7 +262,6 @@ export function createTelegramConnection(
     });
   });
 
-  /** 只重试连接请求；消息处理和存储错误由调用方上抛，关停同时取消请求与退避。 */
   async function retryConnection<T>(request: () => Promise<T>) {
     let delay = 1_000;
     let retrying = false;
@@ -324,7 +304,6 @@ export function createTelegramConnection(
     }
   }
 
-  /** 原始网络错误可能带 Token，只记录类别和错误码。 */
   function logFailure(error: unknown) {
     let cause = error instanceof BotError ? error.error : error;
     if (cause instanceof HttpError) cause = cause.error;
@@ -352,7 +331,6 @@ export function createTelegramConnection(
 
   return {
     prepareAttachments: createTelegramAttachmentLoader(bot.api, config.token, agent),
-    /** 核实机器人身份后才启动任务，初始化不消费 Telegram 消息。 */
     async initialize() {
       try {
         return await retryConnection(async () => {
@@ -362,7 +340,6 @@ export function createTelegramConnection(
             logger.error("Webhook configured. Remove it before starting long polling.");
             throw new Error("Bot has an active webhook.");
           }
-          /** 同步默认与私聊命令，覆盖旧机器人优先级更高的私聊菜单。 */
           await bot.api.setMyCommands(commands);
           await bot.api.setMyCommands(commands, { scope: { type: "all_private_chats" } });
           await bot.api.setChatMenuButton({ menu_button: { type: "commands" } });
@@ -379,23 +356,19 @@ export function createTelegramConnection(
         throw error;
       }
     },
-    /** 接收、控制回复、普通文字、附件与输入提示独立运行。 */
     async start() {
       started = true;
       const workers: Promise<void>[] = [];
       try {
         if (polling.signal.aborted) return;
         logger.info({ botId: bot.botInfo.id }, "Telegram polling started");
-        /** 回复、预览和活动提示都限定为本次连接认证的机器人与用户。 */
         const source = {
           platform: "telegram",
           accountId: String(bot.botInfo.id),
           userId: String(config.ownerId),
         };
         retryAfterAt = Math.max(retryAfterAt, state.replyRetryAt(source));
-        /** 普通消息原地更新预览，避免原生生成草稿限制客户端发送命令。 */
         let nextPreviewAt = 0;
-        /** 各任务分别记录已发送正文，按上次发送时间轮流更新，避免互相覆盖或饿死。 */
         const sentPreviews = new Map<
           number,
           {
@@ -405,7 +378,6 @@ export function createTelegramConnection(
         >();
         workers.push(
           (async () => {
-            /** 只有入站状态保存成功才推进确认位置；重投按已保存的事件标识去重。 */
             let offset = 0;
             while (!polling.signal.aborted) {
               const updates = await retryConnection(() =>
@@ -416,17 +388,14 @@ export function createTelegramConnection(
                 }),
               );
               if (!updates || polling.signal.aborted) return;
-              /** 成功拉取才确认旧事件；空响应清理过期记录，数值 offset 规则属于 Telegram。 */
               state.confirmUpdates(
                 source,
                 (eventId) => updates.length === 0 || Number(eventId) < offset,
               );
-              /** 按 Telegram 顺序保存；处理只提交状态，不等待任务或回复发送。 */
               for (const update of updates) {
                 if (polling.signal.aborted) return;
                 await bot.handleUpdate(update);
               }
-              /** 整批保存成功才推进确认编号，失败或关停仍可重投。 */
               if (polling.signal.aborted) return;
               offset = updates.reduce(
                 (next, update) => Math.max(next, update.update_id + 1),
@@ -448,7 +417,6 @@ export function createTelegramConnection(
                 }
                 const active = new Set(state.activeTasks(source).map((task) => task.id));
                 for (const id of sentPreviews.keys()) if (!active.has(id)) sentPreviews.delete(id);
-                /** 同一任务内按输入分段顺序发送，不同任务按最久未更新的顺序轮换。 */
                 const pending = state
                   .pendingDrafts(source)
                   .map((draft) => ({
@@ -458,7 +426,6 @@ export function createTelegramConnection(
                       return message.text.trim() && !sent?.failed && message.text !== sent?.text;
                     }),
                   }))
-                  /** 超长输出保留已有预览，等待终态完整分段，不阻塞其他任务。 */
                   .filter((item) => item.message && item.message.text.length <= 32768)
                   .sort(
                     (a, b) =>
@@ -531,7 +498,6 @@ export function createTelegramConnection(
               try {
                 const interaction = reply.interaction;
                 const menu = reply.permissionMenu ?? reply.modelMenu ?? reply.agentMenu;
-                /** 发送与原地编辑共用按钮；确认结果和旧交互编辑会移除按钮。 */
                 const markup =
                   reply.promptEnd && menu?.options.length && menu.expiresAt > Date.now()
                     ? {
@@ -550,7 +516,6 @@ export function createTelegramConnection(
                         (interaction.expiresAt === null || interaction.expiresAt > Date.now())
                       ? {
                           reply_markup: {
-                            /** 审批和问题仅展示 Agent 提供的选项。 */
                             inline_keyboard:
                               interaction.kind === "approval"
                                 ? interaction.choices.map((choice, index) => [
@@ -570,7 +535,6 @@ export function createTelegramConnection(
                           },
                         }
                       : { reply_markup: { inline_keyboard: [] } };
-                /** 会话与目录复用分页按钮；长路径和游标留在核心状态中。 */
                 const listMenu = reply.sessionMenu ?? reply.cwdMenu;
                 if (reply.promptEnd && listMenu && listMenu.expiresAt > Date.now()) {
                   const keyboard = (
@@ -582,7 +546,6 @@ export function createTelegramConnection(
                       : listMenu.options
                   ).map((option, index) => [
                     {
-                      /** 长目录优先保留末尾的项目名称，实际选择仍使用完整路径。 */
                       text: `${index + 1}. ${reply.cwdMenu && [...option.label].length > 50 ? `${option.label.startsWith("✓ ") ? "✓ " : ""}…${[...option.id].slice(-46).join("")}` : [...option.label].slice(0, 50).join("")}`,
                       callback_data: reply.cwdMenu
                         ? `c:${listMenu.id}:${listMenu.page * listPageSize + index}`
@@ -629,7 +592,6 @@ export function createTelegramConnection(
                     if (!(error instanceof GrammyError) || error.error_code !== 400) throw error;
                     if (!/message is not modified/i.test(error.description)) {
                       if (!reply.taskId) throw error;
-                      /** 预览被用户删除或无法编辑时，最终结果仍独立投递。 */
                       messageId = (
                         await bot.api.sendRichMessage(
                           reply.chatId,
@@ -730,7 +692,6 @@ export function createTelegramConnection(
             }
           }),
           (async () => {
-            /** 输入提示最多持续 5 秒，每 4 秒刷新；仅当前实例已派发的任务显示。 */
             let nextTypingAt = 0;
             while (!polling.signal.aborted) {
               if (
@@ -784,7 +745,6 @@ export function createTelegramConnection(
         started = false;
       }
     },
-    /** 停止拉取，不额外发送确认请求；未确认更新允许在重启后重投。 */
     stop() {
       polling.abort();
       if (!started) agent.destroy();

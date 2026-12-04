@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { AgentInteraction } from "../core/types.js";
 
-/** 文件事件与审批提示共用变更格式；审批前必须能展示实际路径与差异。 */
 export const fileChangesSchema = z.array(
   z.object({
     path: z.string(),
@@ -11,7 +10,6 @@ export const fileChangesSchema = z.array(
   }),
 );
 
-/** 只接受已知命令审批格式；规则内容必须来自当前请求，不能由按钮构造。 */
 const commandDecisionSchema = z.union([
   z.enum(["accept", "acceptForSession", "decline", "cancel"]),
   z.strictObject({
@@ -21,13 +19,11 @@ const commandDecisionSchema = z.union([
   }),
 ]);
 
-/** 原生审批载荷只保留在当前 Codex 连接中；approved 用于提交前复核文件差异。 */
 export interface CodexApprovalResponse {
   result: Record<string, unknown>;
   approved: boolean;
 }
 
-/** 转换审批与提问请求；格式错误抛出异常，中断原因交给调用方应答并清理任务。 */
 export function parseCodexInteraction(
   method: string,
   value: unknown,
@@ -51,13 +47,11 @@ export function parseCodexInteraction(
   };
   const approvals = new Map<string, CodexApprovalResponse>();
   let fileReview: { itemId: string; changes: string } | undefined;
-  /** 展示选项与完整响应同步登记，核心层只传回选项标识。 */
   function offer(id: string, label: string, result: Record<string, unknown>, approved: boolean) {
     if (approvals.has(id)) return;
     interaction.choices.push({ id, label });
     approvals.set(id, { result, approved });
   }
-  /** 原生取消直接回传 Codex，不转换为 Tellrun 的停止和暂停接收。 */
   function offerDecision(decision: z.infer<typeof commandDecisionSchema>, index: number) {
     if (typeof decision === "string") {
       const labels = {
@@ -87,7 +81,6 @@ export function parseCodexInteraction(
       })
       .parse(value);
     interaction.text = `${params.kind === "writeStdin" ? "Terminal input" : "Command"}\nDirectory: ${params.cwd ?? cwd}\n${params.command ?? "Command unavailable."}${params.reason ? `\nReason: ${params.reason}` : ""}${params.networkApprovalContext ? `\nNetwork: ${params.networkApprovalContext.protocol}://${params.networkApprovalContext.host}` : ""}${params.additionalPermissions ? `\nPermissions: ${JSON.stringify(params.additionalPermissions, null, 2)}` : ""}`;
-    /** 当前实验协议允许省略 availableDecisions；显式列表（包括空数组）始终优先。 */
     const decisions =
       params.availableDecisions ??
       (params.networkApprovalContext
@@ -105,7 +98,6 @@ export function parseCodexInteraction(
               : []),
             "cancel",
           ]);
-    /** 仅展示已有响应格式支持的决定，不能把未知选项转换为授权。 */
     for (const [index, value] of decisions.entries()) {
       const parsed = commandDecisionSchema.safeParse(value);
       if (!parsed.success) continue;
@@ -162,7 +154,6 @@ export function parseCodexInteraction(
     offer("acceptForSession", "Allow for session", { permissions, scope: "session" }, true);
     offer("decline", "Decline", { permissions: {}, scope: "turn" }, false);
   } else if (method === "item/tool/requestUserInput" || method === "item/completed") {
-    /** 异步问题来自消息通知；稳定问题标识与官方客户端的答案格式保持一致。 */
     if (method === "item/completed")
       value = z
         .object({
@@ -218,7 +209,6 @@ export function parseCodexInteraction(
     interaction.kind = "question";
     interaction.blocking = params.isBlocking;
     interaction.choices = [];
-    /** 只有提问设置本地期限；审批持续等待用户决定。 */
     interaction.expiresAt = Date.now() + 10 * 60_000;
     interaction.questions = params.questions.map((question) => ({
       id: question.id,

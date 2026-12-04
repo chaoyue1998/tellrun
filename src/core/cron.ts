@@ -2,7 +2,6 @@ import { Cron } from "croner";
 import { activeTaskStatuses, type State } from "./schema.js";
 import type { ChannelIdentity } from "./types.js";
 
-/** 只使用五段 Cron；Croner 负责校验和时区计算，不创建独立执行定时器。 */
 function nextRun(expression: string, timezone: string, after: number) {
   let cron: Cron | undefined;
   try {
@@ -16,7 +15,6 @@ function nextRun(expression: string, timezone: string, after: number) {
   }
 }
 
-/** 时间按计划保存的时区展示，避免服务器时区变更后误读旧任务。 */
 function formatTime(timestamp: number | null, timezone: string) {
   if (timestamp === null) return "—";
   return new Intl.DateTimeFormat("en-CA", {
@@ -30,7 +28,6 @@ function formatTime(timestamp: number | null, timezone: string) {
   }).format(timestamp);
 }
 
-/** 命令、触发记录和任务创建共用业务事务；计划本身不直接调用 Agent。 */
 export function createCrons(context: {
   read: () => State;
   update: <T>(action: () => T) => T;
@@ -42,7 +39,6 @@ export function createCrons(context: {
     scheduledAt: number,
   ) => State["tasks"][number];
 }) {
-  /** 调度只读取当前机器人和授权用户的计划，旧配置的计划不能误触发。 */
   function channelsFor(source: Pick<ChannelIdentity, "platform" | "accountId" | "userId">) {
     return new Set(
       context
@@ -57,7 +53,6 @@ export function createCrons(context: {
     );
   }
 
-  /** 到期时向未来推进；无效计划关闭并通知，避免反复触发或阻塞其他计划。 */
   function advance(cron: State["crons"][number], now: number) {
     cron.nextRunAt = nextRun(cron.expression, cron.timezone, now);
     if (cron.nextRunAt !== null) return;
@@ -70,15 +65,12 @@ export function createCrons(context: {
   }
 
   return {
-    /** 已接收命令由外层事务去重；参数校验完成后才修改计划。 */
     handleCron(channelId: number, args: string, now = Date.now()) {
       const state = context.read();
       const channel = state.channels.find((item) => item.id === channelId);
       if (!channel?.cwd) return "Set a working directory with /cwd first.";
       const cwd = channel.cwd;
-      /** 新计划读取创建时的服务器时区，已有计划始终使用保存的时区。 */
       const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-      /** 帮助与参数错误共用命令格式，描述可以包含空格和换行。 */
       const usage = [
         "/cron — List all scheduled tasks",
         "/cron add <minute> <hour> <day> <month> <weekday> <task>",
@@ -164,7 +156,6 @@ export function createCrons(context: {
         return `Cron #${current.id} ${action[1] === "del" ? "deleted" : current.enabled ? "enabled" : "disabled"}.${action[1] === "enable" ? `\nNext: ${formatTime(nextRunAt, current.timezone)} (${current.timezone})` : active ? "\nThe active task will continue. Use /interrupt to interrupt it." : ""}`;
       });
     },
-    /** 只跳过停机期间错过的触发；停机前已记录的待执行项继续保留。 */
     recoverCrons(
       source: Pick<ChannelIdentity, "platform" | "accountId" | "userId">,
       now = Date.now(),
@@ -188,7 +179,6 @@ export function createCrons(context: {
         }
       });
     },
-    /** 触发、下一时刻和执行快照一次落盘；忙时每个计划只保留一次，空闲按时间串行领取。 */
     tickCrons(
       source: Pick<ChannelIdentity, "platform" | "accountId" | "userId">,
       now = Date.now(),

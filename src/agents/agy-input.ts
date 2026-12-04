@@ -1,12 +1,10 @@
 import { readFile } from "node:fs/promises";
 import type { AgentAttachment } from "../core/types.js";
 
-/** ACP 内容块；图片通过内联 Base64 传入，其他附件保留本地路径说明。 */
 export type AgyContentBlock =
   | { type: "text"; text: string }
   | { type: "image"; data: string; mimeType: string };
 
-/** 按文件头识别常见图片格式，不依赖扩展名。 */
 function detectImageMimeType(bytes: Buffer): string | undefined {
   if (
     bytes.length >= 8 &&
@@ -29,7 +27,6 @@ function detectImageMimeType(bytes: Buffer): string | undefined {
   return undefined;
 }
 
-/** 将文本与本地附件异步转换为 ACP session/prompt 内容块，避免读取大图阻塞事件循环。 */
 export async function createAgyInput(
   prompt: string,
   attachments: AgentAttachment[] = [],
@@ -50,9 +47,7 @@ export async function createAgyInput(
       const bytes = await readFile(attachment.path);
       const mimeType = detectImageMimeType(bytes);
       if (mimeType) blocks.push({ type: "image", data: bytes.toString("base64"), mimeType });
-    } catch {
-      /** 图片不可读时保留正文中的本地路径，交由 Agent 按需提示。 */
-    }
+    } catch {}
   }
   return blocks;
 }

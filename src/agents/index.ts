@@ -3,7 +3,6 @@ import type { Agent, AgentRegistry } from "../core/types.js";
 import { createAgyAgent } from "./agy.js";
 import { createCodexAgent } from "./codex.js";
 
-/** 按类型初始化单个 Agent 适配器；业务核心层只依赖 Agent 接口。 */
 export function createAgent(type: AgentType, path: string): Promise<Agent> {
   switch (type) {
     case "codex":
@@ -13,7 +12,6 @@ export function createAgent(type: AgentType, path: string): Promise<Agent> {
   }
 }
 
-/** 并发初始化配置中的所有 Agent，并返回供核心层按标识路由与切换的注册表。 */
 export async function createAgentRegistry(config: Config): Promise<AgentRegistry> {
   const entries = configuredAgents(config);
   const loaded = await Promise.all(

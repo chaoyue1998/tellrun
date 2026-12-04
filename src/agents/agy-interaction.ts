@@ -18,7 +18,6 @@ const toolCallContentItemSchema = z.union([
   }),
 ]);
 
-/** ACP session/request_permission 的最小边界校验（对齐官方 ToolCallUpdate）。 */
 const permissionRequestSchema = z.object({
   sessionId: z.string().min(1),
   toolCall: z
@@ -51,17 +50,14 @@ const permissionRequestSchema = z.object({
     .min(1),
 });
 
-/** ACP 审批应答载荷。 */
 export interface AgyApprovalResponse {
   result: { outcome: { outcome: "selected"; optionId: string } };
 }
 
-/** 截断超长文本，避免审批载荷超过 IM 单条消息上限。 */
 function truncateText(text: string, limit = 2_000) {
   return text.length > limit ? `${text.slice(0, limit)}\n…(truncated)` : text;
 }
 
-/** 格式化工具参数、受影响位置与官方 ToolCallUpdate 内容预览（diff / text）。 */
 function formatToolDetails(
   toolCall: z.infer<typeof permissionRequestSchema>["toolCall"],
   cwd: string,
@@ -119,7 +115,6 @@ function formatToolDetails(
   return lines.join("\n");
 }
 
-/** 将 ACP 审批请求转换为核心层通用交互；未知请求明确拒绝而非悄悄放行。 */
 export function parseAgyInteraction(
   method: string,
   params: unknown,
