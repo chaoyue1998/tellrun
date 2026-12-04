@@ -32,19 +32,17 @@ From Telegram on your phone or desktop, send coding tasks, resume a session, and
 - **The latest stable release of a supported coding agent CLI**. Install and sign in as the same operating system user that will run Tellrun, and confirm it works in your terminal.
   - **[Codex CLI](https://github.com/openai/codex)** (`codex`)
   - **[Antigravity CLI](https://antigravity.google/)** (`agy`)
-- **Node.js ≥ 24.5.0** (optional when using the one-line installer on Linux or macOS, which automatically installs a private Node.js 24 LTS runtime into `~/.tellrun/node` if needed).
+- **Node.js ≥ 24.5.0** (installed automatically by the one-line script on Linux and macOS if missing or outdated).
 
 ### 2. Install and configure
 
-**One-line install and setup (Linux / macOS):**
+**Linux / macOS:**
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/chaoyue1998/tellrun/main/install.sh | sh
 ```
 
-You can pass options via `sh -s --` (for example `--no-setup`, `--version <ver>`, `--prefix <dir>`, `--no-modify-path`), or configure `TELLRUN_NODE_DIST_URL` and `NPM_CONFIG_REGISTRY` for custom mirrors.
-
-**Or install manually with npm:**
+**Or with npm:**
 
 ```sh
 npm install -g tellrun
