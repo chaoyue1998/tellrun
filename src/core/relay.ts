@@ -821,7 +821,7 @@ export function createRelayService(options: {
                   return;
                 }
                 const heading = formatSessionHeading(
-                  "#last",
+                  "\\#last",
                   historyAgent.name,
                   session.label,
                   true,

@@ -1,5 +1,5 @@
 const placeholderSessionNames = new Set(["New session", "Untitled session"]);
-const headingNameLimit = 20;
+const headingNameLimit = 40;
 const headingNameSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 export function truncateChars(text: string, limit: number) {
