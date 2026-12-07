@@ -82,6 +82,40 @@ const sessionSchema = z
     };
   });
 
+const modelCatalogPageSchema = z.object({
+  data: z.array(
+    z.object({
+      model: z.string().min(1),
+      displayName: z.string(),
+      hidden: z.boolean(),
+      isDefault: z.boolean(),
+      supportedReasoningEfforts: z.array(
+        z.object({
+          reasoningEffort: z.string().min(1),
+          description: z.string(),
+        }),
+      ),
+      defaultReasoningEffort: z.string().min(1),
+    }),
+  ),
+  nextCursor: z.string().nullable(),
+});
+
+const modelConfigResponseSchema = z.object({
+  config: z.object({
+    model: z.string().min(1).nullish(),
+    model_reasoning_effort: z.string().min(1).nullish(),
+  }),
+});
+
+type ModelCatalog = {
+  models: AgentModel[];
+  allModels: AgentModel[];
+  defaultModel: string | undefined;
+};
+
+type PendingModelQuery<T> = { promise: Promise<T>; controller: AbortController };
+
 const rateLimitWindowSchema = z.object({
   usedPercent: z.number(),
   windowDurationMins: z.number().nullable(),
@@ -283,6 +317,29 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
   if (!unavailableReason && !/^codex-cli \S+$/.test(stdout.trim()))
     throw new Error("Unrecognized Codex CLI version.");
   const tasks = new Map<number, TaskRuntime>();
+  const pendingModelCatalogs = new Map<string, PendingModelQuery<ModelCatalog>>();
+  const pendingModelConfigs = new Map<
+    string,
+    PendingModelQuery<z.infer<typeof modelConfigResponseSchema>["config"]>
+  >();
+
+  function raceWithSignal<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+    if (signal.aborted) return Promise.reject(signal.reason);
+    return new Promise<T>((resolve, reject) => {
+      const onAbort = () => reject(signal.reason);
+      signal.addEventListener("abort", onAbort, { once: true });
+      promise.then(
+        (value) => {
+          signal.removeEventListener("abort", onAbort);
+          resolve(value);
+        },
+        (error: unknown) => {
+          signal.removeEventListener("abort", onAbort);
+          reject(error);
+        },
+      );
+    });
+  }
 
   async function connectServer(cwd: string, signal: AbortSignal): Promise<WebSocket> {
     signal.throwIfAborted();
@@ -338,74 +395,64 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
   async function withSessionConnection<T>(
     cwd: string,
     signal: AbortSignal,
-    action: (rpc: ReturnType<typeof createCodexRpc>) => Promise<T>,
+    action: (rpc: ReturnType<typeof createCodexRpc>, signal: AbortSignal) => Promise<T>,
+    timeoutMs = 45_000,
   ): Promise<T> {
-    signal = AbortSignal.any([signal, AbortSignal.timeout(45_000)]);
+    signal = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
     const rpc = createCodexRpc(await connectServer(cwd, signal));
     const abort = () => rpc.close("Codex session request cancelled.");
     signal.addEventListener("abort", abort, { once: true });
     try {
       signal.throwIfAborted();
       await rpc.initialize();
-      return await action(rpc);
+      return await action(rpc, signal);
     } finally {
       signal.removeEventListener("abort", abort);
       rpc.close();
     }
   }
 
-  async function readModelData(cwd: string, signal: AbortSignal, includeConfig = false) {
-    signal = AbortSignal.any([signal, AbortSignal.timeout(15_000)]);
-    const rpc = createCodexRpc(await connectServer(cwd, signal));
-    const abort = () => rpc.close("Codex model query cancelled.");
-    signal.addEventListener("abort", abort, { once: true });
-    try {
-      signal.throwIfAborted();
-      await rpc.initialize();
-      const config = includeConfig
-        ? z
-            .object({
-              config: z.object({
-                model: z.string().min(1).nullish(),
-                model_reasoning_effort: z.string().min(1).nullish(),
-              }),
-            })
-            .parse(await rpc.request("config/read", { cwd, includeLayers: false })).config
-        : undefined;
+  async function queryModel<T>(
+    pending: Map<string, PendingModelQuery<T>>,
+    cwd: string,
+    signal: AbortSignal,
+    action: (rpc: ReturnType<typeof createCodexRpc>, signal: AbortSignal) => Promise<T>,
+  ): Promise<T> {
+    signal.throwIfAborted();
+    let entry = pending.get(cwd);
+    if (!entry) {
+      const controller = new AbortController();
+      const promise = withSessionConnection(cwd, controller.signal, action, 15_000)
+        .catch(() => {
+          throw new Error(
+            "Codex model query failed. Check the local configuration and connection.",
+          );
+        })
+        .finally(() => {
+          if (pending.get(cwd)?.promise === promise) pending.delete(cwd);
+        });
+      void promise.catch(() => {});
+      entry = { promise, controller };
+      pending.set(cwd, entry);
+    }
+    return raceWithSignal(entry.promise, signal);
+  }
+
+  function readModelCatalog(cwd: string, signal: AbortSignal) {
+    return queryModel(pendingModelCatalogs, cwd, signal, async (rpc, requestSignal) => {
       const models: AgentModel[] = [];
+      const allModels: AgentModel[] = [];
       let defaultModel: string | undefined;
       let cursor: string | null = null;
       do {
-        signal.throwIfAborted();
-        const page = z
-          .object({
-            data: z.array(
-              z.object({
-                model: z.string().min(1),
-                displayName: z.string(),
-                hidden: z.boolean(),
-                isDefault: z.boolean(),
-                supportedReasoningEfforts: z.array(
-                  z.object({
-                    reasoningEffort: z.string().min(1),
-                    description: z.string(),
-                  }),
-                ),
-                defaultReasoningEffort: z.string().min(1),
-              }),
-            ),
-            nextCursor: z.string().nullable(),
-          })
-          .parse(
-            await rpc.request("model/list", { limit: 100, includeHidden: includeConfig, cursor }),
-          );
+        requestSignal.throwIfAborted();
+        const page = modelCatalogPageSchema.parse(
+          await rpc.request("model/list", { limit: 100, includeHidden: true, cursor }),
+        );
         for (const model of page.data) {
           if (model.isDefault) defaultModel = model.model;
-          if (
-            (includeConfig || !model.hidden) &&
-            !models.some((option) => option.id === model.model)
-          )
-            models.push({
+          if (!allModels.some((option) => option.id === model.model)) {
+            const option: AgentModel = {
               id: model.model,
               label: model.displayName || model.model,
               reasoningEfforts: model.supportedReasoningEfforts.map((effort) => ({
@@ -413,17 +460,15 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
                 label: effort.description,
               })),
               defaultReasoningEffort: model.defaultReasoningEffort,
-            });
+            };
+            allModels.push(option);
+            if (!model.hidden) models.push(option);
+          }
         }
         cursor = page.nextCursor;
       } while (cursor);
-      return { models, defaultModel, config };
-    } catch {
-      throw new Error("Codex model query failed. Check the local configuration and connection.");
-    } finally {
-      signal.removeEventListener("abort", abort);
-      rpc.close();
-    }
+      return { models, allModels, defaultModel };
+    });
   }
 
   return {
@@ -627,16 +672,21 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
       });
     },
     async listModels(cwd, signal) {
-      return (await readModelData(cwd, signal)).models;
+      return (await readModelCatalog(cwd, signal)).models;
     },
     async describeModel(cwd, selection, signal) {
-      const { models, defaultModel, config } = await readModelData(cwd, signal, true);
-      const id = selection.model ?? config?.model ?? defaultModel;
-      const model = models.find((option) => option.id === id);
+      const [{ allModels, defaultModel }, config] = await Promise.all([
+        readModelCatalog(cwd, signal),
+        queryModel(pendingModelConfigs, cwd, signal, async (rpc) => {
+          return modelConfigResponseSchema.parse(
+            await rpc.request("config/read", { cwd, includeLayers: false }),
+          ).config;
+        }),
+      ]);
+      const id = selection.model ?? config.model ?? defaultModel;
+      const model = allModels.find((option) => option.id === id);
       const reasoningEffort =
-        selection.reasoningEffort ??
-        config?.model_reasoning_effort ??
-        model?.defaultReasoningEffort;
+        selection.reasoningEffort ?? config.model_reasoning_effort ?? model?.defaultReasoningEffort;
       if (!id || !reasoningEffort) throw new Error("Codex model settings unavailable.");
       return { id, label: model?.label ?? id, reasoningEffort };
     },
@@ -1516,7 +1566,11 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
     },
     disconnect(taskId) {
       if (taskId !== undefined) tasks.get(taskId)?.controller.abort("disconnect");
-      else for (const task of tasks.values()) task.controller.abort("disconnect");
+      else {
+        for (const task of tasks.values()) task.controller.abort("disconnect");
+        for (const entry of pendingModelCatalogs.values()) entry.controller.abort("disconnect");
+        for (const entry of pendingModelConfigs.values()) entry.controller.abort("disconnect");
+      }
     },
     interrupt(taskId) {
       tasks.get(taskId)?.controller.abort();

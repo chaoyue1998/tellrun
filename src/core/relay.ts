@@ -521,10 +521,23 @@ export function createRelayService(options: {
             }
             case "cron":
               return options.state.handleCron(channel.id, message.content.args);
-            case "model":
+            case "model": {
               if (message.content.args) return "Use /model to choose a model with the buttons.";
-              options.state.openMenu(channel.id, "model");
+              const menu = options.state.openMenu(channel.id, "model");
+              if (menu) {
+                controlQuery = async () => {
+                  const menuAgent = options.agents.resolve(menu.agent);
+                  const [models, current] = await Promise.all([
+                    menuAgent.listModels(menu.cwd, modelLoading.signal).catch(() => undefined),
+                    menuAgent
+                      .describeModel(menu.cwd, menu, modelLoading.signal)
+                      .catch(() => undefined),
+                  ]);
+                  if (!stopping) options.state.fillModels(menu.channelId, menu.id, models, current);
+                };
+              }
               return;
+            }
             case "permissions":
               options.state.openMenu(channel.id, "permissions", currentAgent.permissionModes);
               return;
@@ -880,28 +893,6 @@ export function createRelayService(options: {
       }
       return reply;
     },
-    async loadModels(source: Pick<ChannelIdentity, "platform" | "accountId" | "userId">) {
-      try {
-        while (!stopping) {
-          if (controlFailure) throw controlFailure.error;
-          const menu = options.state.pendingModels(source);
-          if (!menu) {
-            await setTimeout(100);
-            continue;
-          }
-          const menuAgent = options.agents.resolve(menu.agent);
-          const [models, current] = await Promise.all([
-            menuAgent.listModels(menu.cwd, modelLoading.signal).catch(() => undefined),
-            menuAgent.describeModel(menu.cwd, menu, modelLoading.signal).catch(() => undefined),
-          ]);
-          if (!stopping) options.state.fillModels(menu.channelId, menu.id, models, current);
-        }
-      } finally {
-        modelLoading.abort();
-        await Promise.allSettled(controlQueries);
-      }
-      if (controlFailure) throw controlFailure.error;
-    },
     async schedule(source: Pick<ChannelIdentity, "platform" | "accountId" | "userId">) {
       if (stopping) return;
       options.state.recoverCrons(source);
@@ -915,6 +906,7 @@ export function createRelayService(options: {
       try {
         while (!stopping) {
           if (failure) throw failure.error;
+          if (controlFailure) throw controlFailure.error;
           const task = options.state.claimTask(source, new Set(runningTasks.keys()));
           if (!task) {
             await setTimeout(50);
@@ -940,11 +932,16 @@ export function createRelayService(options: {
           runningTasks.set(task.id, { agent: taskAgent, preparation, promise });
         }
       } finally {
+        modelLoading.abort();
         for (const task of runningTasks.values()) task.preparation.abort();
         for (const agent of options.agents.all()) agent.disconnect();
-        await Promise.allSettled([...runningTasks.values()].map((task) => task.promise));
+        await Promise.allSettled([
+          ...[...runningTasks.values()].map((task) => task.promise),
+          ...controlQueries,
+        ]);
       }
       if (failure) throw failure.error;
+      if (controlFailure) throw controlFailure.error;
     },
     stop() {
       stopping = true;

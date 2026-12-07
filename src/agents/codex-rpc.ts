@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import {
   createJSONRPCErrorResponse,
   createJSONRPCSuccessResponse,
@@ -7,6 +6,7 @@ import {
 } from "json-rpc-2.0";
 import type WebSocket from "ws";
 import { z } from "zod";
+import { tellrunVersion } from "../updates.js";
 
 const messageSchema = z.object({
   id: z.union([z.number(), z.string()]).optional(),
@@ -93,8 +93,7 @@ export function createCodexRpc(
         clientInfo: {
           name: "tellrun",
           title: "Tellrun",
-          version: JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8"))
-            .version,
+          version: tellrunVersion,
         },
         capabilities: { experimentalApi: true, requestAttestation: false },
       });

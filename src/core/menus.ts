@@ -1,11 +1,5 @@
 import type { State } from "./schema.js";
-import type {
-  AgentModel,
-  AgentOption,
-  AgentSessionPage,
-  ChannelIdentity,
-  IncomingMessage,
-} from "./types.js";
+import type { AgentModel, AgentOption, AgentSessionPage, IncomingMessage } from "./types.js";
 import { listPageSize } from "./types.js";
 
 export function createMenus(context: {
@@ -209,7 +203,7 @@ export function createMenus(context: {
       kind: "permissions" | "model" | "agent",
       options: readonly AgentOption[] = [],
     ) {
-      context.update(() => {
+      return context.update(() => {
         const channel = context.read().channels.find((item) => item.id === channelId);
         if (!channel) return;
         const key =
@@ -230,7 +224,14 @@ export function createMenus(context: {
         };
         if (kind === "model") {
           channel.modelMenu = { ...menu, stage: "loading", options: [] };
-          return;
+          return {
+            channelId,
+            agent: channel.agent,
+            cwd: channel.cwd,
+            id: menu.id,
+            model: channel.model,
+            reasoningEffort: channel.reasoningEffort,
+          };
         }
         if (kind === "agent") {
           channel.agentMenu = menu;
@@ -254,27 +255,6 @@ export function createMenus(context: {
           { permissionMenuId: menu.id },
         );
       });
-    },
-    pendingModels(source: Pick<ChannelIdentity, "platform" | "accountId" | "userId">) {
-      const channel = context
-        .read()
-        .channels.find(
-          (channel) =>
-            channel.platform === source.platform &&
-            channel.accountId === source.accountId &&
-            channel.userId === source.userId &&
-            channel.modelMenu?.stage === "loading" &&
-            channel.modelMenu.expiresAt > Date.now(),
-        );
-      if (channel?.modelMenu)
-        return {
-          channelId: channel.id,
-          agent: channel.agent,
-          cwd: channel.cwd,
-          id: channel.modelMenu.id,
-          model: channel.model,
-          reasoningEffort: channel.reasoningEffort,
-        };
     },
     fillModels(
       channelId: number,

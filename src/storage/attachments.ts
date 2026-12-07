@@ -4,7 +4,7 @@ import { basename, join } from "node:path";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { appDirectory } from "../config.js";
-import { AttachmentError, maxAttachmentBytes } from "../core/attachments.js";
+import { AttachmentError, detectImageMimeType, maxAttachmentBytes } from "../core/attachments.js";
 import type { Attachment, AttachmentLoader } from "../core/types.js";
 
 function safeFilename(name: string) {
@@ -22,14 +22,7 @@ async function isImage(path: string) {
   try {
     const header = Buffer.alloc(12);
     const { bytesRead } = await file.read(header, 0, header.length, 0);
-    return (
-      (bytesRead >= 8 && header.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex"))) ||
-      (bytesRead >= 3 && header.subarray(0, 3).equals(Buffer.from("ffd8ff", "hex"))) ||
-      (bytesRead >= 6 && ["GIF87a", "GIF89a"].includes(header.toString("ascii", 0, 6))) ||
-      (bytesRead >= 12 &&
-        header.toString("ascii", 0, 4) === "RIFF" &&
-        header.toString("ascii", 8, 12) === "WEBP")
-    );
+    return detectImageMimeType(header.subarray(0, bytesRead)) !== undefined;
   } finally {
     await file.close();
   }
