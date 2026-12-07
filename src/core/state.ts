@@ -49,6 +49,7 @@ export function createState(options: {
   defaultAgent: string;
   availableAgents: readonly string[];
   agentLabel: (agentId: string) => string;
+  permissionLabel: (agentId: string, mode: string | null) => string;
 }) {
   let state: State = structuredClone(
     options.initialState ?? {
@@ -62,7 +63,7 @@ export function createState(options: {
     },
   );
   if (!options.initialState) options.save(state);
-  const { defaultAgent, agentLabel } = options;
+  const { defaultAgent, agentLabel, permissionLabel } = options;
   const availableAgents = new Set(options.availableAgents);
   let updating = false;
   const drafts = new Map<number, AgentMessage[]>();
@@ -281,6 +282,7 @@ export function createState(options: {
     read: () => state,
     update,
     agentLabel,
+    permissionLabel,
     enqueueReply,
     createTask: (channel, cron, scheduledAt) =>
       createTask(

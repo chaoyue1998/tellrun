@@ -71,6 +71,12 @@ try {
     defaultAgent: config.defaultAgent,
     availableAgents: configuredAgents(config).map((entry) => entry.type),
     agentLabel: (id) => agents.get(id)?.name ?? id,
+    permissionLabel: (agentId, mode) => {
+      const modes = agents.get(agentId)?.permissionModes;
+      return (
+        modes?.find((option) => option.id === mode)?.label ?? mode ?? modes?.[0]?.label ?? "Default"
+      );
+    },
   });
 
   if (!stopping) {

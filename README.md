@@ -100,7 +100,7 @@ Sessions are stored by each agent. Creating or switching sessions preserves your
 
 | Command                                                    | Purpose                                                                                                                   |
 | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `/cron`                                                    | List this chat's schedule IDs, enabled status, expressions, timezones, directories, task descriptions, and next run times |
+| `/cron`                                                    | List this chat's schedule IDs, enabled status, expressions, agent, model, reasoning effort, permissions, timezones, directories, task descriptions, and next run times |
 | `/cron add <minute> <hour> <day> <month> <weekday> <task>` | Create and enable a five-field cron schedule; the task description can contain spaces                                     |
 | `/cron del <id>`                                           | Delete a schedule and its pending trigger                                                                                 |
 | `/cron enable <id>`                                        | Enable a schedule, starting at the next matching time                                                                     |

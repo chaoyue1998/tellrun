@@ -28,10 +28,16 @@ function formatTime(timestamp: number | null, timezone: string) {
   }).format(timestamp);
 }
 
+function formatModel(model: string | null, reasoningEffort: string | null) {
+  const base = model ?? "Default";
+  return reasoningEffort ? `${base} · ${reasoningEffort}` : base;
+}
+
 export function createCrons(context: {
   read: () => State;
   update: <T>(action: () => T) => T;
   agentLabel: (agentId: string) => string;
+  permissionLabel: (agentId: string, mode: string | null) => string;
   enqueueReply: (channelId: number, text: string) => void;
   createTask: (
     channel: State["channels"][number],
@@ -96,7 +102,7 @@ export function createCrons(context: {
             ]
               .filter(Boolean)
               .join(" · ");
-            return `#${cron.id} · ${cron.enabled ? "Enabled" : "Disabled"}${activity ? ` · ${activity}` : ""}\n${cron.expression}\nAgent: ${context.agentLabel(cron.agent)}\nTimezone: ${cron.timezone}\nDirectory: ${cron.cwd}\nTask: ${cron.prompt}\nNext: ${formatTime(cron.nextRunAt, cron.timezone)}`;
+            return `#${cron.id} · ${cron.enabled ? "Enabled" : "Disabled"}${activity ? ` · ${activity}` : ""}\n${cron.expression}\nAgent: ${context.agentLabel(cron.agent)}\nModel: ${formatModel(cron.model, cron.reasoningEffort)}\nPermissions: ${context.permissionLabel(cron.agent, cron.permissionMode)}\nTimezone: ${cron.timezone}\nDirectory: ${cron.cwd}\nTask: ${cron.prompt}\nNext: ${formatTime(cron.nextRunAt, cron.timezone)}`;
           }),
         ].join("\n\n");
       }
@@ -125,7 +131,7 @@ export function createCrons(context: {
             nextRunAt,
             pendingAt: null,
           });
-          return `Cron #${id} created (enabled).\n${expression}\nAgent: ${context.agentLabel(channel.agent)}\nTimezone: ${timezone}\nDirectory: ${cwd}\nTask: ${prompt}\nNext: ${formatTime(nextRunAt, timezone)}`;
+          return `Cron #${id} created (enabled).\n${expression}\nAgent: ${context.agentLabel(channel.agent)}\nModel: ${formatModel(channel.model, channel.reasoningEffort)}\nPermissions: ${context.permissionLabel(channel.agent, channel.permissionMode)}\nTimezone: ${timezone}\nDirectory: ${cwd}\nTask: ${prompt}\nNext: ${formatTime(nextRunAt, timezone)}`;
         });
       }
       const action = input.match(/^(del|enable|disable)\s+([1-9]\d*)$/);
