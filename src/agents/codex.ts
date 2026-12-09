@@ -58,22 +58,17 @@ function readItemText(item: z.infer<typeof textItemSchema>) {
   return undefined;
 }
 
-const defaultSessionName = "New session";
-
 const sessionSchema = z
   .object({
     id: z.string().min(1),
     cwd: z.string(),
-    name: z.string().nullable(),
+    name: z.string().nullish(),
     preview: z.string(),
     status: z.object({ type: z.string() }),
   })
   .transform((thread) => {
     const name = thread.name?.trim();
-    const label =
-      name && name !== defaultSessionName
-        ? name
-        : thread.preview.trim() || name || "Untitled session";
+    const label = name && name !== "New session" ? name : thread.preview.trim() || name;
     return {
       id: thread.id,
       cwd: thread.cwd,
@@ -534,6 +529,12 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
       });
     },
     async createSession(input, signal) {
+      signal.throwIfAborted();
+      const name = normalizeSessionName(input.name);
+      if (!name) {
+        if (unavailableReason) throw new AgentError(unavailableReason);
+        return null;
+      }
       return withSessionConnection(input.cwd, signal, async (rpc) => {
         const permissionMode = permissionModes.find(
           (mode) => mode.id === (input.permissionMode ?? "default"),
@@ -549,7 +550,6 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
         );
         if (thread.cwd !== input.cwd || thread.status !== "idle")
           throw new Error("Unexpected new session.");
-        const name = normalizeSessionName(input.name) ?? defaultSessionName;
         await rpc.request("thread/name/set", {
           threadId: thread.id,
           name,

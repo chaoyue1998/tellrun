@@ -575,18 +575,19 @@ export function createState(options: {
     setSession(
       channelId: number,
       cwd: string,
-      session: { id: string | null; label?: string },
+      session: { id: string | null; label?: string } | null,
       reply?: string,
       expectedAgent?: string,
     ) {
       update(() => {
         const channel = state.channels.find((channel) => channel.id === channelId);
         if (channel && (expectedAgent === undefined || channel.agent === expectedAgent)) {
-          if (cwd !== channel.cwd || session.id !== channel.sessionId) {
+          const nextSessionId = session?.id ?? null;
+          if (cwd !== channel.cwd || !session || nextSessionId !== channel.sessionId) {
             channel.sessionGeneration += 1;
             channel.sessionName = undefined;
           }
-          if (session.id && session.label !== undefined)
+          if (session?.id && session.label !== undefined)
             channel.sessionName = normalizeSessionName(session.label);
           closeMenu(channelId, "agentMenu");
           closeMenu(channelId, "permissionMenu");
@@ -598,7 +599,7 @@ export function createState(options: {
             channel.model = null;
             channel.reasoningEffort = null;
           }
-          Object.assign(channel, { cwd, sessionId: session.id });
+          Object.assign(channel, { cwd, sessionId: nextSessionId });
           if (reply) enqueueReply(channelId, reply);
         }
       });

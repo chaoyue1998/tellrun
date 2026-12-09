@@ -67,23 +67,23 @@ Without `/cwd`, the working directory defaults to the directory where the servic
 
 At startup, Tellrun registers an English command menu. Use the menu button beside the chat input or type `/` to select a command.
 
-| Command               | Purpose                                                                                      |
-| --------------------- | -------------------------------------------------------------------------------------------- |
-| `/agent [name]`       | Switch the active coding agent (`codex`, `agy`) using buttons or by name                     |
-| `/new [name]`         | Create and select a session, with an optional name                                           |
-| `/list`               | Browse project sessions, 10 per page, with Previous / Next buttons; tap a session to switch  |
-| `/cwd`                | Show the current directory and browse project directories, 10 per page                       |
-| `/cwd /absolute/path` | Change the working directory and start a new conversation                                    |
-| `/status`             | Show version updates, connection, directory, session name and ID, model, permissions, and task status |
+| Command               | Purpose                                                                                                 |
+| --------------------- | ------------------------------------------------------------------------------------------------------- |
+| `/agent [name]`       | Switch the active coding agent (`codex`, `agy`) using buttons or by name                                |
+| `/new [name]`         | Create and select a session, with an optional name                                                      |
+| `/list`               | Browse project sessions, 10 per page, with Previous / Next buttons; tap a session to switch             |
+| `/cwd`                | Show the current directory and browse project directories, 10 per page                                  |
+| `/cwd /absolute/path` | Change the working directory and start a new conversation                                               |
+| `/status`             | Show version updates, connection, directory, session name and ID, model, permissions, and task status   |
 | `/usage [agent\|all]` | Show quota limits, reset times, and usage statistics for the active agent, a named agent, or all agents |
-| `/last [count]`       | Send recent finished turns with full questions and replies (default: 1)                             |
-| `/interrupt`          | Interrupt the task in the selected session                                 |
-| `/model`              | Show the current selection and choose model and reasoning effort                             |
-| `/permissions`        | Choose the permission mode for subsequent tasks                                              |
-| `/cron`               | List, create, delete, enable, or disable scheduled tasks                                     |
-| `/restart`            | Restart Tellrun and reload configuration while preserving session and task state             |
-| `/update`             | Check for and install Tellrun updates automatically, then restart                            |
-| `/help`, `/start`     | Show usage instructions                                                                      |
+| `/last [count]`       | Send recent finished turns with full questions and replies (default: 1)                                 |
+| `/interrupt`          | Interrupt the task in the selected session                                                              |
+| `/model`              | Show the current selection and choose model and reasoning effort                                        |
+| `/permissions`        | Choose the permission mode for subsequent tasks                                                         |
+| `/cron`               | List, create, delete, enable, or disable scheduled tasks                                                |
+| `/restart`            | Restart Tellrun and reload configuration while preserving session and task state                        |
+| `/update`             | Check for and install Tellrun updates automatically, then restart                                       |
+| `/help`, `/start`     | Show usage instructions                                                                                 |
 
 ### Session management
 
@@ -91,20 +91,20 @@ Sessions are stored by each agent. Creating or switching sessions preserves your
 
 - **Choose a directory**: `/cwd` collects and deduplicates project directories from the active agent's sessions (excluding archived and subagent sessions in Codex). The current directory appears first with ✓; others follow most recently used order. Browse 10 per page with Previous / Next buttons, then tap to switch. Choosing a different directory starts a new conversation; choosing the current directory keeps the session. Use `/cwd /absolute/path` to enter a new directory. Lists expire after 10 minutes. You can browse, turn pages, and switch while tasks are running. Missing or inaccessible directories report an error when selected.
 - **View and switch**: `/list` shows sessions whose working directory exactly matches the current directory, ordered by most recently updated, 10 per page. Use Previous / Next to update the same message and view the page number. Tap a session to switch; ✓ marks the current session. The list includes sessions created by Tellrun and other clients of the active agent (excluding archived and subagent sessions in Codex). Lists expire after 10 minutes; use `/list` again to refresh.
-- **Create a session**: `/new [name]` creates and switches to a new session. The name defaults to `New session` when omitted; empty sessions are saved even before you send a message.
+- **Create a session**: `/new [name]` selects a new session.
 - **Confirm the change**: after creating or switching sessions, wait for confirmation before sending a task. If you cannot confirm that a session was created, check `/list` before deciding whether to retry.
 - **Control tasks**: `/interrupt` interrupts the task in the selected session while other sessions continue. `/status` also lists other active tasks and their session names, using the same naming rules as `/list`; `/last` reads the selected session.
 - **Concurrent output**: each task has its own progress messages, updated in turn. Results, approvals, and attachments identify their task and session. Switching preserves each running task’s directory, model, permissions, and output destination.
 
 ### Scheduled tasks
 
-| Command                                                    | Purpose                                                                                                                   |
-| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| Command                                                    | Purpose                                                                                                                                                                |
+| ---------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `/cron`                                                    | List this chat's schedule IDs, enabled status, expressions, agent, model, reasoning effort, permissions, timezones, directories, task descriptions, and next run times |
-| `/cron add <minute> <hour> <day> <month> <weekday> <task>` | Create and enable a five-field cron schedule; the task description can contain spaces                                     |
-| `/cron del <id>`                                           | Delete a schedule and its pending trigger                                                                                 |
-| `/cron enable <id>`                                        | Enable a schedule, starting at the next matching time                                                                     |
-| `/cron disable <id>`                                       | Disable a schedule and clear its pending trigger                                                                          |
+| `/cron add <minute> <hour> <day> <month> <weekday> <task>` | Create and enable a five-field cron schedule; the task description can contain spaces                                                                                  |
+| `/cron del <id>`                                           | Delete a schedule and its pending trigger                                                                                                                              |
+| `/cron enable <id>`                                        | Enable a schedule, starting at the next matching time                                                                                                                  |
+| `/cron disable <id>`                                       | Disable a schedule and clear its pending trigger                                                                                                                       |
 
 For example, check the current project at 09:00 server time every weekday:
 
@@ -165,13 +165,13 @@ Run `tellrun setup` to create or update your configuration. Leave the Bot Token 
 
 Parameters in `~/.tellrun/config.json`:
 
-| Parameter           | Type                               | Requirement / default behavior                             | Description                                                                                                                 |
-| ------------------- | ---------------------------------- | ---------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `telegram.token`    | String                             | Required; no default                                       | Bot token obtained from BotFather.                                                                                          |
-| `telegram.ownerId`  | Positive integer or numeric string | Required; no default                                       | Your numeric Telegram user ID for authorized access, not your `@username`. A numeric value is recommended.                  |
-| `telegram.proxyUrl` | String                             | Optional; inherits environment proxy settings when omitted | Supports `http://` or `https://` proxy URLs; set to `""` to connect directly.                                               |
-| `defaultAgent`      | `"codex"` \| `"agy"`               | Optional; defaults to the first configured agent           | Default active coding agent. Can be overridden with `TELLRUN_AGENT`.                                                        |
-| `agents.codex.path` | String                             | Optional (at least one agent required)                     | Codex CLI command or executable path. Can be overridden with `CODEX_PATH`.                                                  |
+| Parameter           | Type                               | Requirement / default behavior                             | Description                                                                                                                                                              |
+| ------------------- | ---------------------------------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `telegram.token`    | String                             | Required; no default                                       | Bot token obtained from BotFather.                                                                                                                                       |
+| `telegram.ownerId`  | Positive integer or numeric string | Required; no default                                       | Your numeric Telegram user ID for authorized access, not your `@username`. A numeric value is recommended.                                                               |
+| `telegram.proxyUrl` | String                             | Optional; inherits environment proxy settings when omitted | Supports `http://` or `https://` proxy URLs; set to `""` to connect directly.                                                                                            |
+| `defaultAgent`      | `"codex"` \| `"agy"`               | Optional; defaults to the first configured agent           | Default active coding agent. Can be overridden with `TELLRUN_AGENT`.                                                                                                     |
+| `agents.codex.path` | String                             | Optional (at least one agent required)                     | Codex CLI command or executable path. Can be overridden with `CODEX_PATH`.                                                                                               |
 | `agents.agy.path`   | String                             | Optional (at least one agent required)                     | Antigravity CLI (`agy`) command or executable path. Can be overridden with `AGY_PATH`. Both `codex` and `agy` can be configured together and switched live via `/agent`. |
 
 Configuration is read when the process starts. Run `tellrun restart` after editing the file manually.

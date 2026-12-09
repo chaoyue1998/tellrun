@@ -260,6 +260,8 @@ export function createRelayService(options: {
         },
         onStarted: (runId) => {
           options.state.markRunning(task.id, runId);
+          if (!stopping && currentSessionId && !task.sessionId)
+            void refreshSessionName(currentSessionId, 5_000).catch(() => {});
           if (
             options.state.activeTasks().find((item) => item.id === task.id)?.status === "cancelling"
           )
@@ -438,7 +440,7 @@ export function createRelayService(options: {
           const queryAgent = options.agents.resolve(snapshot.agent);
           controlQuery = async () => {
             changingSessions.add(channel.id);
-            let session: AgentOption;
+            let session: AgentOption | null;
             let model: DescribedModel | undefined;
             try {
               session =
@@ -472,11 +474,11 @@ export function createRelayService(options: {
               content.type === "command"
                 ? `✓ New session\n\n${formatSessionSummary(
                     queryAgent,
-                    { ...snapshot, sessionId: session.id },
-                    session.label,
+                    { ...snapshot, sessionId: session?.id ?? null },
+                    session?.label ?? "Not started",
                     model,
                   )}`
-                : `Switched session (${queryAgent.name}): ${session.label}\nDirectory: ${snapshot.cwd}`;
+                : `Switched session (${queryAgent.name}): ${session?.label ?? "Not started"}\nDirectory: ${snapshot.cwd}`;
             options.state.setSession(snapshot.id, snapshot.cwd, session, reply, snapshot.agent);
           };
           return;

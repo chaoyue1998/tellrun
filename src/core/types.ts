@@ -152,7 +152,7 @@ export interface Agent {
       permissionMode: string | null;
     },
     signal: AbortSignal,
-  ): Promise<AgentOption>;
+  ): Promise<AgentOption | null>;
   readSession(cwd: string, sessionId: string, signal: AbortSignal): Promise<AgentOption>;
   readLastResult(
     cwd: string,
