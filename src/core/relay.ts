@@ -260,7 +260,7 @@ export function createRelayService(options: {
         },
         onStarted: (runId) => {
           options.state.markRunning(task.id, runId);
-          if (!stopping && currentSessionId && !task.sessionId)
+          if (!stopping && currentSessionId && isPlaceholderSessionName(currentSessionName))
             void refreshSessionName(currentSessionId, 5_000).catch(() => {});
           if (
             options.state.activeTasks().find((item) => item.id === task.id)?.status === "cancelling"
