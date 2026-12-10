@@ -1,3 +1,14 @@
+export interface ImCapabilities {
+  /** Maximum UTF-16 length of a Markdown message including its heading and part number. */
+  markdownLimit: number;
+  /** Push events expire after this window. Polling transports release events with confirmUpdates. */
+  deduplicationTtlMs?: number;
+  /** How a user can provide instructions when sending a photo or file. */
+  attachments: "none" | "caption" | "separate";
+  buttons: boolean;
+  editMessages: boolean;
+}
+
 export interface ChannelIdentity {
   platform: string;
   accountId: string;
@@ -5,9 +16,18 @@ export interface ChannelIdentity {
   userId: string;
 }
 
+export interface ImPluginStatus {
+  label: string;
+  state: "connecting" | "online" | "reconnecting" | "stopped";
+  detail?: string;
+}
+
+export type MessageId = number | string;
+
 export interface Attachment {
   id: string;
   fileId: string;
+  sourceMessageId?: string | undefined;
   name: string;
   kind: "image" | "file";
   size: number | null;
@@ -30,21 +50,21 @@ export interface IncomingMessage {
   content:
     | { type: "command"; name: string; args: string }
     | { type: "session"; id: string }
-    | { type: "sessionPage" | "cwdPage"; id: string; page: number; messageId: number }
-    | { type: "cwd"; id: string; optionIndex: number; messageId: number }
-    | { type: "text"; text: string; replyToMessageId?: number }
+    | { type: "sessionPage" | "cwdPage"; id: string; page: number; messageId: MessageId }
+    | { type: "cwd"; id: string; optionIndex: number; messageId: MessageId }
+    | { type: "text"; text: string; replyToMessageId?: MessageId }
     | { type: "attachments"; text: string; attachments: Attachment[] }
     | {
         type: "permissions" | "model" | "agent";
         id: string;
         optionIndex: number;
-        messageId: number;
+        messageId: MessageId;
       }
     | {
         type: "interaction";
         id: string;
         action: "approval" | "option";
-        messageId: number;
+        messageId: MessageId;
         questionIndex?: number;
         optionIndex?: number;
       }

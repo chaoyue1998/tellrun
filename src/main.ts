@@ -3,16 +3,11 @@ import { readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { createAgentRegistry } from "./agents/index.js";
-import {
-  type AgentType,
-  agentDefinitions,
-  appDirectory,
-  configuredAgents,
-  loadConfig,
-} from "./config.js";
+import { appDirectory, configuredAgents, loadConfig } from "./config.js";
 import { createRelayService } from "./core/relay.js";
 import { createState } from "./core/state.js";
-import { createTelegramConnection } from "./im/telegram.js";
+import { imPlugins } from "./im/registry.js";
+import { startImPlugins } from "./im/runtime.js";
 import { createLogger } from "./logger.js";
 import { openStore, type Store } from "./storage/store.js";
 import { createUpdateChecker } from "./updates.js";
@@ -23,9 +18,9 @@ const readyFile =
     ? join(appDirectory, "launchd.ready")
     : undefined;
 let store: Store | undefined;
-let im: ReturnType<typeof createTelegramConnection> | undefined;
+let ims: ReturnType<typeof startImPlugins> | undefined;
 let relay: ReturnType<typeof createRelayService> | undefined;
-let running: Promise<void>[] = [];
+const running: Promise<void>[] = [];
 let phase = "Loading config";
 let stopping = false;
 let restarting = false;
@@ -46,7 +41,7 @@ function stop(signal?: NodeJS.Signals) {
   stopping = true;
   clearReady();
   logger.info("Stopping service");
-  im?.stop();
+  ims?.stop();
   relay?.stop();
 }
 
@@ -70,6 +65,11 @@ try {
     cwd: realpathSync(process.cwd()),
     defaultAgent: config.defaultAgent,
     availableAgents: configuredAgents(config).map((entry) => entry.type),
+    capabilitiesFor: (id) => {
+      const plugin = imPlugins.get(id);
+      if (!plugin) throw new Error(`Unknown IM plugin: ${id}`);
+      return plugin.capabilities;
+    },
     agentLabel: (id) => agents.get(id)?.name ?? id,
     permissionLabel: (agentId, mode) => {
       const modes = agents.get(agentId)?.permissionModes;
@@ -80,20 +80,11 @@ try {
   });
 
   if (!stopping) {
-    im = createTelegramConnection(
-      config.telegram,
-      (message) => {
-        if (!relay) throw new Error("Relay not initialized.");
-        return relay.handleMessage(message);
-      },
-      state,
-      logger,
-    );
-    relay = createRelayService({
+    const service = createRelayService({
       state,
       agents,
-      updates: createUpdateChecker(config.telegram.proxyUrl),
-      prepareAttachments: im.prepareAttachments,
+      imStatuses: () => ims?.statuses() ?? [],
+      updates: createUpdateChecker(config.updateProxyUrl),
       restart: process.execve
         ? () => {
             restarting = true;
@@ -101,20 +92,34 @@ try {
           }
         : undefined,
     });
-    phase = "Connecting Telegram";
-    const source = await im.initialize();
-    if (source && !stopping) {
-      if (process.env.NOTIFY_SOCKET) {
-        phase = "Notifying systemd";
-        await promisify(execFile)("systemd-notify", ["--ready", "--status=Telegram connected"], {
-          timeout: 5_000,
-        });
-      }
-      if (readyFile) writeFileSync(readyFile, String(process.pid), { mode: 0o600 });
-      phase = "Processing messages";
-      running = [im.start(), relay.run(source), relay.schedule(source)];
-      await Promise.all(running);
-    }
+    relay = service;
+    phase = "Connecting messaging platforms";
+    ims = startImPlugins({
+      plugins: imPlugins,
+      config,
+      state,
+      relay: service,
+      logger,
+      async onReady(platform) {
+        if (process.env.NOTIFY_SOCKET)
+          await promisify(execFile)(
+            "systemd-notify",
+            [
+              "--ready",
+              config.enabledIms.length > 1
+                ? "--status=Accepting chat messages"
+                : `--status=${platform} connected`,
+            ],
+            {
+              timeout: 5_000,
+            },
+          );
+        if (!stopping && readyFile) writeFileSync(readyFile, String(process.pid), { mode: 0o600 });
+        phase = "Processing messages";
+      },
+    });
+    running.push(ims.done, service.run(), service.schedule());
+    await Promise.all(running);
   }
 } catch (error) {
   process.exitCode = 1;
@@ -124,34 +129,20 @@ try {
     (typeof error.code === "string" || typeof error.code === "number")
       ? error.code
       : undefined;
-  const failedType =
-    error instanceof Error &&
-    "agentType" in error &&
-    typeof error.agentType === "string" &&
-    error.agentType in agentDefinitions
-      ? (error.agentType as AgentType)
-      : undefined;
-  const failedPath =
-    error instanceof Error && "agentPath" in error && typeof error.agentPath === "string"
-      ? error.agentPath
-      : undefined;
   logger.fatal(
     {
       phase,
       errorType: error instanceof Error ? error.name : "UnknownError",
       errorCode,
     },
-    phase === "Checking agents" && errorCode === "ENOENT"
-      ? `${failedType ? agentDefinitions[failedType].label : "Agent"} executable not found${failedPath ? ` (${failedPath})` : ""}. Check ${failedType ? agentDefinitions[failedType].envVar : "CODEX_PATH / AGY_PATH"} or ~/.tellrun/config.json, or run tellrun setup.`
-      : phase === "Checking agents" && error instanceof Error
-        ? `${failedType ? `${agentDefinitions[failedType].label} check failed` : "Agent check failed"}${failedPath ? ` (${failedPath})` : ""}: ${error.message}`
-        : (phase === "Loading config" || phase === "Loading state") && error instanceof Error
-          ? error.message
-          : "Service failed",
+    ["Checking agents", "Loading config", "Loading state"].includes(phase) && error instanceof Error
+      ? error.message
+      : "Service failed",
   );
 } finally {
+  stopping = true;
   clearReady();
-  im?.stop();
+  ims?.stop();
   relay?.stop();
   await Promise.allSettled(running);
   store?.close();

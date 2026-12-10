@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import which from "which";
 import { z } from "zod";
+import { isImEnv } from "./im/registry.js";
 
 export const tellrunVersion = z
   .string()
@@ -79,7 +80,7 @@ const execFileAsync = promisify(execFile);
 function buildNpmEnv(proxyUrl: string | undefined, execPath: string): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = Object.fromEntries(
     Object.entries(process.env).filter(
-      ([key]) => !/^(TELEGRAM_|TELLRUN_|NOTIFY_SOCKET$|INVOCATION_ID$)/.test(key),
+      ([key]) => !isImEnv(key) && !/^(TELLRUN_|NOTIFY_SOCKET$|INVOCATION_ID$)/.test(key),
     ),
   );
   env.PATH = [dirname(execPath), env.PATH].filter(Boolean).join(delimiter);

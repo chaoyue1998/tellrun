@@ -2,30 +2,30 @@
   <img src="docs/assets/tellrun-icon.png" alt="Tellrun 图标" width="128" height="128" />
 </p>
 
-# Tellrun — 面向 AI 编程 Agent 的轻量级 Telegram 机器人
+# Tellrun — 面向 AI 编程 Agent 的 Telegram 与飞书机器人
 
-**Tellrun 将 Telegram 接到你服务器上的 OpenAI Codex CLI 或 Antigravity CLI（`agy`）。** 通过 npm 安装即可复用已有的 CLI。Tellrun 把配置和任务状态保存在本地 JSON 文件中，无需单独部署数据库。
+**Tellrun 让你通过 Telegram 和飞书（Lark）使用服务器上的 OpenAI Codex CLI 或 Antigravity CLI（`agy`），两个平台可同时在线。** 通过 npm 安装即可复用已有的 CLI。Tellrun 把配置和任务状态保存在本地 JSON 文件中，无需单独部署数据库。
 
-在手机或电脑上打开 Telegram，就能提交编码任务、继续上次的会话，并实时查看流式回复。
+在手机或电脑上打开机器人私聊，就能提交编码任务、继续上次的会话，并实时查看流式回复。
 
 [English](https://github.com/chaoyue1998/tellrun/blob/main/README.md) | **简体中文**
 
 [npm](https://www.npmjs.com/package/tellrun) · [GitHub](https://github.com/chaoyue1998/tellrun) · [问题反馈](https://github.com/chaoyue1998/tellrun/issues)
 
-[快速开始](#安装并通过-telegram-使用) · [Telegram 命令](#telegram-命令) · [终端命令](#终端命令) · [配置](#配置与数据) · [常见问题](#常见问题) · [本地开发](#本地开发)
+[快速开始](#安装并接入机器人) · [聊天命令](#聊天命令) · [终端命令](#终端命令) · [配置](#配置与数据) · [常见问题](#常见问题) · [本地开发](#本地开发)
 
 ## 功能
 
-- **远程编码**：在 Telegram 私聊中发送任务，由服务器上的编程 Agent 执行。
+- **远程编码**：在机器人私聊中发送任务，由服务器上的编程 Agent 执行。
 - **图片与文件**：发送截图、照片或文件，并附带任务说明；执行中也可以追加附件。
 - **会话管理**：通过 `/cwd` 指定项目目录，用 `/new` 创建命名会话，通过 `/list` 的按钮选择并继续历史对话。
-- **即时反馈**：显示输入状态，实时原地更新 Markdown 回复，支持标题、列表、表格和代码块；输出期间可以继续发送命令和补充要求。
+- **即时反馈**：实时原地更新 Markdown 回复，支持标题、列表、表格和代码块；输出期间可以继续发送命令和补充要求。
 - **任务控制**：查看状态和最近结果，中断任务后直接续聊；重启后保留当前会话与任务状态。
 - **定时任务**：通过 `/cron` 创建五段 Cron 计划，按服务器时区执行并接收结果。
 - **审批与提问**：通过按钮处理命令、文件和权限审批；点击选项或明确回复对应问题，多题全部回答后提交。
 - **权限选择**：通过 `/permissions` 选择当前 Agent 的权限模式，选择会保存并用于后续任务。
 
-## 安装并通过 Telegram 使用
+## 安装并接入机器人
 
 ### 1. 准备环境
 
@@ -51,7 +51,16 @@ npm install -g tellrun
 tellrun setup
 ```
 
-### 3. 在 Telegram 中开始对话
+Telegram 和飞书（Lark）插件都随 Tellrun 发布。运行 `tellrun setup`，勾选一个或多个要启用的插件。
+
+- **飞书（Lark）**。用飞书或 Lark 扫描终端二维码，或打开终端中的授权链接。确认应用及其权限后，Tellrun 会在本地保存应用凭据和扫码人的 Open ID。如果飞书未返回 Open ID，向导会提示输入你在此应用下的 Open ID（`ou_…`）。机器人通过出站 WebSocket 长连接接收事件，只接受该用户的私聊。
+- **Telegram**。输入从 BotFather 获取的机器人 Token 和你的 Telegram 数字用户 ID。
+
+同时勾选两个插件并配置好凭据后，两个机器人会在同一 Tellrun 进程中同时在线。每个聊天独立选择会话、管理定时任务，任务回复发回原聊天。通过任一机器人发送 `/status`，可以查看所有已启用 IM 的连接状态。
+
+某个已配置的 Agent CLI 启动检查失败时，只要还有可用的 CLI，Tellrun 就能启动。聊天会保留原来的 Agent 和会话，可用 `/agent` 手动切换。所有 CLI 都不可用时，启动会列出失败原因。
+
+### 3. 与机器人私聊
 
 打开与机器人的私聊，依次发送以下消息，将示例目录替换为服务器上实际存在的项目绝对路径：
 
@@ -63,9 +72,9 @@ tellrun setup
 
 未设置 `/cwd` 时，工作目录默认为服务启动目录；后台服务默认使用当前用户的主目录。切换目录会开始新会话。
 
-## Telegram 命令
+## 聊天命令
 
-服务启动时自动注册英文命令菜单，可通过聊天输入框旁的菜单按钮或输入 `/` 选择命令。
+在飞书私聊中直接发送 `/status` 等命令。在 Telegram 中也可以通过输入框旁的菜单按钮选择命令。
 
 | 命令                  | 作用                                                                   |
 | --------------------- | ---------------------------------------------------------------------- |
@@ -74,7 +83,7 @@ tellrun setup
 | `/list`               | 分页显示当前项目会话，每页 10 个，支持上下翻页和点击切换               |
 | `/cwd`                | 查看当前目录，分页选择历史项目目录，每页 10 个                         |
 | `/cwd /absolute/path` | 切换工作目录并开始新会话                                               |
-| `/status`             | 查看版本更新、连接、目录、会话名称与 ID、模型、权限和任务状态          |
+| `/status`             | 查看各 IM 的连接状态、版本更新、目录、会话、模型、权限和任务状态          |
 | `/usage [agent\|all]` | 查看当前 Agent、指定 Agent 或全部 Agent 的配额剩余、重置时间与用量统计 |
 | `/last [数量]`        | 查看最近 N 个已结束轮次，逐条发送完整原问题和回复，默认 1 条           |
 | `/interrupt`          | 中断当前选中会话的任务，其他会话继续运行                               |
@@ -150,11 +159,11 @@ tellrun uninstall
 
 ## 配置与数据
 
-运行 `tellrun setup` 创建或更新配置，已有 Bot Token 可留空保留原值。
+运行 `tellrun setup` 创建或更新配置。使用 Telegram 时，已有 Bot Token 可留空保留原值。
 
 | 路径                         | 内容                                                                     |
 | ---------------------------- | ------------------------------------------------------------------------ |
-| `~/.tellrun/config.json`     | Bot Token、授权用户 ID、各 Agent 路径和可选代理                          |
+| `~/.tellrun/config.json`     | 聊天平台、机器人凭据、授权用户 ID、各 Agent 路径和可选 Telegram 代理                          |
 | `~/.tellrun/state.json`      | 当前会话、活动任务、最近结果、定时计划与待执行触发、交互、回复和去重状态 |
 | `~/.tellrun/attachments/`    | 用户上传的图片与文件，按独立标识保存，避免同名覆盖                       |
 | `~/.tellrun/tellrun.service` | Linux 后台服务定义                                                       |
@@ -167,20 +176,28 @@ tellrun uninstall
 
 | 参数                | 类型                 | 要求 / 默认行为                | 说明                                                                                                                           |
 | ------------------- | -------------------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------ |
-| `telegram.token`    | 字符串               | 必填，无默认值                 | 从 BotFather 获取的机器人 Token。                                                                                              |
-| `telegram.ownerId`  | 正整数或数字字符串   | 必填，无默认值                 | 本人 Telegram 数字用户 ID，用于授权访问，不是 `@用户名`。建议使用数字形式。                                                    |
-| `telegram.proxyUrl` | 字符串               | 可选；省略时继承运行环境的代理 | 支持 `http://` 或 `https://` 代理地址；设为 `""` 时明确直连。                                                                  |
+| `enabledIms` | 插件 ID 数组 | 未设置 `TELLRUN_IMS` 时必填 | 至少选择一个插件。同时启用两个插件可填 `["telegram", "feishu"]`，环境变量 `TELLRUN_IMS=telegram,feishu` 优先。 |
+| `im.feishu.appId` | 字符串 | 飞书必填 | 扫码配置取得的 App ID，可通过 `FEISHU_APP_ID` 覆盖。 |
+| `im.feishu.appSecret` | 字符串 | 飞书必填 | 扫码配置取得的 App Secret，可通过 `FEISHU_APP_SECRET` 覆盖。 |
+| `im.feishu.ownerOpenId` | 字符串 | 飞书必填 | 授权用户在此应用下的 Open ID，可通过 `FEISHU_OWNER_OPEN_ID` 覆盖。 |
+| `im.feishu.domain` | `"feishu"` \| `"lark"` | 默认 `"feishu"` | 国际版 Lark 租户使用 `"lark"`，可通过 `FEISHU_DOMAIN` 覆盖。 |
+| `im.telegram.token`    | 字符串               | Telegram 必填                  | 从 BotFather 获取的机器人 Token，可通过 `TELEGRAM_BOT_TOKEN` 覆盖。                                                                                              |
+| `im.telegram.ownerId`  | 正整数或数字字符串   | Telegram 必填                  | 本人 Telegram 数字用户 ID，可通过 `TELEGRAM_OWNER_ID` 覆盖。                                                    |
+| `im.telegram.proxyUrl` | 字符串               | 可选；省略时继承运行环境的代理 | 支持 HTTP 或 HTTPS 代理地址，设为 `""` 表示直连。可通过 `TELEGRAM_PROXY_URL` 覆盖。                                                                  |
+| `updateProxyUrl` | 字符串 | 可选 | Tellrun 检查更新时使用的代理地址，可通过 `TELLRUN_UPDATE_PROXY_URL` 覆盖。 |
 | `defaultAgent`      | `"codex"` \| `"agy"` | 可选，默认为首个已配置 Agent   | 默认启用的 Agent，可通过 `TELLRUN_AGENT` 覆盖。                                                                                |
 | `agents.codex.path` | 字符串               | 可选（至少配置一个 Agent）     | Codex CLI 命令名或可执行文件路径，可通过 `CODEX_PATH` 覆盖。                                                                   |
-| `agents.agy.path`   | 字符串               | 可选（至少配置一个 Agent）     | Antigravity CLI (`agy`) 命令名或可执行文件路径，可通过 `AGY_PATH` 覆盖。可同时配置两者并在 Telegram 内通过 `/agent` 实时切换。 |
+| `agents.agy.path`   | 字符串               | 可选（至少配置一个 Agent）     | Antigravity CLI (`agy`) 命令名或可执行文件路径，可通过 `AGY_PATH` 覆盖。可同时配置两者并在私聊内通过 `/agent` 实时切换。 |
 
-配置在进程启动时读取。手动修改后运行 `tellrun restart`。
+手动配置飞书应用时，启用机器人能力，授予应用 `im:message.p2p_msg:readonly`、`im:message:send_as_bot`、`im:message:readonly`、`im:resource` 权限，以长连接方式订阅 `im.message.receive_v1` 事件和 `card.action.trigger` 回调，然后发布应用。
+
+插件凭据保存在 `im` 对象中，以插件 ID 为键。手动修改配置后运行 `tellrun restart`。
 
 ## 常见问题
 
 ### 机器人没有回复怎么办？
 
-确认是在私聊中使用、配置的用户 ID 正确。检查运行 Tellrun 的设备能否正常访问 Telegram；如使用代理，确认代理配置正确且连接可用。查看 `tellrun logs` 排查错误；前台运行时查看终端输出。
+确认是在私聊中使用、配置的用户 ID 正确。使用飞书时，确认应用对当前账号可用，在「事件与回调」中检查接收消息事件（`im.message.receive_v1`）与卡片回调（`card.action.trigger`）都使用长连接。修改应用配置后需发布新版本。使用 Telegram 时，检查网络与代理是否可用。查看 `tellrun logs` 排查错误；前台运行时查看终端输出。
 
 ### 服务重启后会重新执行任务吗？
 
@@ -207,6 +224,13 @@ npm run dev
 | `npm start`     | 运行编译产物             |
 
 如果让 Agent 修改 Tellrun 自身，使用 `npm run build` 后执行 `npm start`，避免源码监听重启打断任务。
+
+### 新增内置 IM 插件
+
+1. 创建 `src/im/plugins/<id>/`，选用稳定且唯一的 ID。配置和已保存的聊天记录都使用这个 ID。在 `index.ts` 中用 `defineImPlugin` 定义并导出插件，声明平台能力和敏感字段。在 `config.ts` 中定义配置校验、环境变量映射和配置向导。可参阅[插件接口](src/im/plugin.ts)和[飞书实现](src/im/plugins/feishu/)。
+2. 通过 `createConnection` 加载 `connection.ts`。`initialize` 返回插件、机器人账号和授权用户的 ID。在 `start` 中接收授权事件并交给 `handleMessage`。实现 `deliver(reply)`，在 `reply.chatId` 指定的聊天中发送或编辑消息，返回平台消息 ID。运行层按插件管理发送队列、回执和重试。通过 `classifyDeliveryError` 标记已知的 SDK 错误，并在平台给出重试时间时一并返回。将文件处理放在 `attachments.ts`，通过 `prepareAttachments` 读取用户发来的附件。在 `stop` 中立即取消进行中的操作，若释放资源需要异步等待，则返回对应的 Promise。Tellrun 会等清理完成后再退出。
+3. 网络暂时中断时，由插件自行重连，通过 `reportStatus` 上报重连与恢复状态。平台永久拒绝连接时，上报停止状态和不含凭据的简要原因，正常结束 `start`，其他插件可继续在线。若共享状态无法可靠保存等故障需要停止整个服务，则让 `start` 抛出异常。
+4. 在 `src/im/registry.ts` 中从插件的 `index.js` 入口导入插件，加入内置列表后运行 `npm run check` 和 `npm test`。注册后的插件会随 npm 包发布。可参阅[注册表](src/im/registry.ts)和[插件测试](test/im-plugins.test.ts)。
 
 ## 许可证
 

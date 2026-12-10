@@ -138,11 +138,9 @@ export async function manageLaunchdService(action: ServiceAction, options: Servi
     }
 
     const config = loadConfig({});
-    const agentEntries = configuredAgents(config);
-    for (const entry of agentEntries) {
-      if (!isAbsolute(entry.path) || !existsSync(entry.path))
-        throw new Error(`Background mode needs an absolute ${entry.type} path. Run tellrun setup.`);
-    }
+    const agentDirectories = configuredAgents(config)
+      .filter((entry) => isAbsolute(entry.path))
+      .map((entry) => dirname(entry.path));
     const entry = fileURLToPath(new URL("./cli.js", import.meta.url));
     if (!existsSync(entry))
       throw new Error("CLI build missing. Run npm run build, then node dist/cli.js.");
@@ -162,7 +160,7 @@ export async function manageLaunchdService(action: ServiceAction, options: Servi
             PATH: [
               ...new Set([
                 dirname(process.execPath),
-                ...agentEntries.map((entry) => dirname(entry.path)),
+                ...agentDirectories,
                 "/opt/homebrew/bin",
                 "/usr/local/bin",
                 "/usr/bin",

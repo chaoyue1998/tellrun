@@ -2,9 +2,9 @@ import { randomUUID } from "node:crypto";
 import { access, constants, stat } from "node:fs/promises";
 import { type Agent, get } from "node:https";
 import { type Api, GrammyError, InputFile } from "grammy";
-import { AttachmentError, maxAttachmentBytes } from "../core/attachments.js";
-import type { AgentAttachment, Attachment } from "../core/types.js";
-import { createAttachmentLoader } from "../storage/attachments.js";
+import { AttachmentError, maxAttachmentBytes } from "../../../core/attachments.js";
+import type { AgentAttachment, Attachment } from "../../../core/types.js";
+import { createAttachmentLoader } from "../../../storage/attachments.js";
 
 const maxPhotoBytes = 10 * 1024 * 1024;
 const maxUploadBytes = 50 * 1024 * 1024;

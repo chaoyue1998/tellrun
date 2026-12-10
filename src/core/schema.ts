@@ -10,12 +10,14 @@ export const activeTaskStatuses = new Set<string>([
 ]);
 
 const id = z.number().int().positive();
+const messageId = z.union([id, z.string().min(1)]);
 const nonnegativeInteger = z.number().int().nonnegative();
 
 const attachmentsSchema = z.array(
   z.strictObject({
     id: z.uuid(),
     fileId: z.string().min(1),
+    sourceMessageId: z.string().min(1).optional(),
     name: z.string(),
     kind: z.enum(["image", "file"]),
     size: nonnegativeInteger.nullable(),
@@ -34,7 +36,7 @@ const menuSchema = z.strictObject({
   id: z.uuid(),
   expiresAt: nonnegativeInteger,
   options: z.array(optionSchema),
-  messages: z.array(z.strictObject({ messageId: id, text: z.string() })),
+  messages: z.array(z.strictObject({ messageId, text: z.string() })),
 });
 
 const listMenuSchema = menuSchema.extend({
@@ -109,6 +111,7 @@ export const stateSchema = z
       z.strictObject({
         channelId: id,
         eventId: z.string(),
+        expiresAt: nonnegativeInteger.optional(),
       }),
     ),
     nextCronId: id,
@@ -140,7 +143,7 @@ export const stateSchema = z
         sessionName: z.string().min(1).optional(),
         sessionGeneration: nonnegativeInteger,
         runId: z.string().min(1).nullable(),
-        previewMessages: z.array(z.strictObject({ segmentId: z.string().min(1), messageId: id })),
+        previewMessages: z.array(z.strictObject({ segmentId: z.string().min(1), messageId })),
         prompt: z.string(),
         attachments: attachmentsSchema,
         permissionMode: z.string().min(1).nullable(),
@@ -191,7 +194,7 @@ export const stateSchema = z
         resolution: z.string().nullable(),
         messages: z.array(
           z.strictObject({
-            messageId: id,
+            messageId,
             questionIndex: nonnegativeInteger.optional(),
             text: z.string(),
           }),
@@ -214,7 +217,7 @@ export const stateSchema = z
         interactionId: z.uuid().optional(),
         questionIndex: nonnegativeInteger.optional(),
         promptEnd: z.boolean().optional(),
-        messageId: id.optional(),
+        messageId: messageId.optional(),
         permissionMenuId: z.uuid().optional(),
         modelMenuId: z.uuid().optional(),
         agentMenuId: z.uuid().optional(),

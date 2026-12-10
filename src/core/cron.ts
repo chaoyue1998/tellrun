@@ -2,6 +2,8 @@ import { Cron } from "croner";
 import { activeTaskStatuses, type State } from "./schema.js";
 import type { ChannelIdentity } from "./types.js";
 
+type Source = Omit<ChannelIdentity, "chatId">;
+
 function nextRun(expression: string, timezone: string, after: number) {
   let cron: Cron | undefined;
   try {
@@ -45,15 +47,17 @@ export function createCrons(context: {
     scheduledAt: number,
   ) => State["tasks"][number];
 }) {
-  function channelsFor(source: Pick<ChannelIdentity, "platform" | "accountId" | "userId">) {
+  function channelsFor(sources: readonly Source[]) {
     return new Set(
       context
         .read()
-        .channels.filter(
-          (channel) =>
-            channel.platform === source.platform &&
-            channel.accountId === source.accountId &&
-            channel.userId === source.userId,
+        .channels.filter((channel) =>
+          sources.some(
+            (source) =>
+              channel.platform === source.platform &&
+              channel.accountId === source.accountId &&
+              channel.userId === source.userId,
+          ),
         )
         .map((channel) => channel.id),
     );
@@ -162,11 +166,8 @@ export function createCrons(context: {
         return `Cron #${current.id} ${action[1] === "del" ? "deleted" : current.enabled ? "enabled" : "disabled"}.${action[1] === "enable" ? `\nNext: ${formatTime(nextRunAt, current.timezone)} (${current.timezone})` : active ? "\nThe active task will continue. Use /interrupt to interrupt it." : ""}`;
       });
     },
-    recoverCrons(
-      source: Pick<ChannelIdentity, "platform" | "accountId" | "userId">,
-      now = Date.now(),
-    ) {
-      const channels = channelsFor(source);
+    recoverCrons(source: Source, now = Date.now()) {
+      const channels = channelsFor([source]);
       const due = context
         .read()
         .crons.filter(
@@ -185,15 +186,18 @@ export function createCrons(context: {
         }
       });
     },
-    tickCrons(
-      source: Pick<ChannelIdentity, "platform" | "accountId" | "userId">,
-      now = Date.now(),
-    ) {
-      const channels = channelsFor(source);
+    tickCrons(sources: readonly Source[], executing: boolean, now = Date.now()) {
+      const channels = channelsFor(sources);
       const crons = context
         .read()
         .crons.filter((cron) => cron.enabled && channels.has(cron.channelId));
-      const busy = context.read().tasks.some((task) => activeTaskStatuses.has(task.status));
+      const busy =
+        executing ||
+        context
+          .read()
+          .tasks.some(
+            (task) => channels.has(task.channelId) && activeTaskStatuses.has(task.status),
+          );
       if (
         !crons.some(
           (cron) =>
@@ -210,7 +214,7 @@ export function createCrons(context: {
           cron.pendingAt ??= cron.nextRunAt;
           advance(cron, now);
         }
-        if (state.tasks.some((task) => activeTaskStatuses.has(task.status))) return;
+        if (busy) return;
         const cron = state.crons
           .filter((item) => item.enabled && item.pendingAt !== null && channels.has(item.channelId))
           .sort((a, b) => (a.pendingAt ?? 0) - (b.pendingAt ?? 0) || a.id - b.id)[0];

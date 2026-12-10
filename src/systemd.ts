@@ -9,10 +9,10 @@ import {
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { appDirectory, configuredAgents, loadConfig } from "./config.js";
+import { appDirectory, loadConfig } from "./config.js";
 import type { ServiceAction, ServiceOptions } from "./service.js";
 
 const unit = "tellrun.service";
@@ -116,12 +116,7 @@ export async function manageSystemdService(action: ServiceAction, options: Servi
     return;
   }
 
-  const config = loadConfig({});
-  for (const entry of configuredAgents(config)) {
-    if (!isAbsolute(entry.path) || !existsSync(entry.path)) {
-      throw new Error(`Background mode needs an absolute ${entry.type} path. Run tellrun setup.`);
-    }
-  }
+  loadConfig({});
   const entry = fileURLToPath(new URL("./cli.js", import.meta.url));
   if (!existsSync(entry))
     throw new Error("CLI build missing. Run npm run build, then node dist/cli.js.");

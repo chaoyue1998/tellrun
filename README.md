@@ -2,30 +2,30 @@
   <img src="docs/assets/tellrun-icon.png" alt="Tellrun icon" width="128" height="128" />
 </p>
 
-# Tellrun — Lightweight Telegram Bot for AI Coding Agents
+# Tellrun — Telegram and Feishu Bot for AI Coding Agents
 
-**Tellrun connects Telegram to OpenAI Codex CLI or Antigravity CLI (`agy`) on your server.** Install it with npm and use the CLI you already have. Tellrun saves its configuration and task state in local JSON files, so there’s no database service to manage.
+**Tellrun connects Telegram, Feishu (Lark), or both to OpenAI Codex CLI or Antigravity CLI (`agy`) on your server.** Install it with npm and use the CLI you already have. Tellrun saves its configuration and task state in local JSON files, so there’s no database service to manage.
 
-From Telegram on your phone or desktop, send coding tasks, resume a session, and read replies as they stream in.
+From a private chat on your phone or desktop, send coding tasks, resume a session, and read replies as they stream in.
 
 **English** | [简体中文](https://github.com/chaoyue1998/tellrun/blob/main/README.zh-CN.md)
 
 [npm](https://www.npmjs.com/package/tellrun) · [GitHub](https://github.com/chaoyue1998/tellrun) · [Report an issue](https://github.com/chaoyue1998/tellrun/issues)
 
-[Quick start](#install-and-connect-to-telegram) · [Telegram commands](#telegram-commands) · [Terminal commands](#terminal-commands) · [Configuration](#configuration-and-data) · [FAQ](#faq) · [Local development](#local-development)
+[Quick start](#install-and-connect-a-bot) · [Chat commands](#chat-commands) · [Terminal commands](#terminal-commands) · [Configuration](#configuration-and-data) · [FAQ](#faq) · [Local development](#local-development)
 
 ## Features
 
-- **Remote coding**: send tasks in a private Telegram chat and let your coding agent execute them on your server.
+- **Remote coding**: send tasks in a private chat with your bot and let your coding agent execute them on your server.
 - **Images and files**: send screenshots, photos, or files with task instructions, including while a task is running.
 - **Session management**: select a project with `/cwd`, create named sessions with `/new`, and use the buttons in `/list` to select and resume conversations.
-- **Live feedback**: see typing indicators and live Markdown replies updated in place with headings, lists, tables, and code blocks, while continuing to send commands and additional instructions.
+- **Live feedback**: see live Markdown replies updated in place with headings, lists, tables, and code blocks, while continuing to send commands and additional instructions.
 - **Task control**: check status and the latest result, interrupt a task and continue chatting, and retain the current conversation and task state across restarts.
-- **Scheduled tasks**: create five-field cron schedules with `/cron`, using the server timezone, and receive results in Telegram.
+- **Scheduled tasks**: create five-field cron schedules with `/cron`, using the server timezone, and receive results in the same chat.
 - **Approvals and questions**: use buttons for command, file, and permission approvals; select options or reply directly to questions, with answers submitted after all questions are answered.
 - **Permission modes**: use `/permissions` to choose one of the active agent's permission modes, saved for subsequent tasks.
 
-## Install and connect to Telegram
+## Install and connect a bot
 
 ### 1. Prerequisites
 
@@ -51,7 +51,16 @@ npm install -g tellrun
 tellrun setup
 ```
 
-### 3. Start chatting in Telegram
+Tellrun ships with Telegram and Feishu (Lark) plugins. Run `tellrun setup` and select one or more plugins.
+
+- **Feishu (Lark)**. Scan the terminal QR code with Feishu or Lark, or open the displayed link. Confirm the bot application and its permissions. Tellrun saves the app credentials and the scanning user's Open ID locally. If Feishu omits that ID, setup prompts for your Open ID for this app (`ou_…`). The bot accepts private messages from this user and connects over an outbound WebSocket.
+- **Telegram**. Enter the bot token from BotFather and your numeric Telegram user ID.
+
+Select and configure both plugins to keep both bots online in one Tellrun process. Each private chat keeps its selected session and schedules, and receives replies to the tasks it starts. Send `/status` from either bot to see the connection state of every enabled IM.
+
+If a configured agent CLI fails its startup check, Tellrun can start with another available CLI. Chats keep their selected agent and session. Use `/agent` to switch. If every configured CLI is unavailable, startup reports the failures.
+
+### 3. Start a private chat
 
 Open a private chat with your bot and send these messages one at a time. Replace the example path with an existing absolute project path on your server:
 
@@ -63,9 +72,9 @@ Help me understand this project. Explain its main modules and how to run it.
 
 Without `/cwd`, the working directory defaults to the directory where the service starts. Background services start in the current user's home directory. Changing directories starts a new conversation.
 
-## Telegram commands
+## Chat commands
 
-At startup, Tellrun registers an English command menu. Use the menu button beside the chat input or type `/` to select a command.
+In Feishu, send commands such as `/status` as chat messages. In Telegram, you can also select commands from the menu beside the chat input.
 
 | Command               | Purpose                                                                                                 |
 | --------------------- | ------------------------------------------------------------------------------------------------------- |
@@ -74,7 +83,7 @@ At startup, Tellrun registers an English command menu. Use the menu button besid
 | `/list`               | Browse project sessions, 10 per page, with Previous / Next buttons; tap a session to switch             |
 | `/cwd`                | Show the current directory and browse project directories, 10 per page                                  |
 | `/cwd /absolute/path` | Change the working directory and start a new conversation                                               |
-| `/status`             | Show version updates, connection, directory, session name and ID, model, permissions, and task status   |
+| `/status`             | Show each enabled IM’s connection state, version updates, directory, session, model, permissions, and tasks   |
 | `/usage [agent\|all]` | Show quota limits, reset times, and usage statistics for the active agent, a named agent, or all agents |
 | `/last [count]`       | Send recent finished turns with full questions and replies (default: 1)                                 |
 | `/interrupt`          | Interrupt the task in the selected session                                                              |
@@ -150,11 +159,11 @@ Stops and removes the current user's background service, then uninstalls the glo
 
 ## Configuration and data
 
-Run `tellrun setup` to create or update your configuration. Leave the Bot Token blank to keep the existing value.
+Run `tellrun setup` to create or update your configuration. For Telegram, leave the Bot Token blank to keep the existing value.
 
 | Path                         | Contents                                                                                                                 |
 | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `~/.tellrun/config.json`     | Bot Token, authorized user ID, configured agent paths, and optional proxy                                                |
+| `~/.tellrun/config.json`     | Enabled platforms, bot credentials, authorized user IDs, configured agent paths, and optional Telegram proxy                                                |
 | `~/.tellrun/state.json`      | Conversation, active task, latest result, schedules and pending triggers, interactions, replies, and deduplication state |
 | `~/.tellrun/attachments/`    | Uploaded images and files, stored under unique IDs to prevent filename collisions                                        |
 | `~/.tellrun/tellrun.service` | Linux background service definition                                                                                      |
@@ -167,20 +176,28 @@ Parameters in `~/.tellrun/config.json`:
 
 | Parameter           | Type                               | Requirement / default behavior                             | Description                                                                                                                                                              |
 | ------------------- | ---------------------------------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `telegram.token`    | String                             | Required; no default                                       | Bot token obtained from BotFather.                                                                                                                                       |
-| `telegram.ownerId`  | Positive integer or numeric string | Required; no default                                       | Your numeric Telegram user ID for authorized access, not your `@username`. A numeric value is recommended.                                                               |
-| `telegram.proxyUrl` | String                             | Optional; inherits environment proxy settings when omitted | Supports `http://` or `https://` proxy URLs; set to `""` to connect directly.                                                                                            |
+| `enabledIms` | Array of plugin IDs | Required unless `TELLRUN_IMS` is set | Select at least one plugin. Use `["telegram", "feishu"]` to run both. The environment setting `TELLRUN_IMS=telegram,feishu` takes precedence. |
+| `im.feishu.appId` | String | Required for Feishu | App ID from QR setup. Override with `FEISHU_APP_ID`. |
+| `im.feishu.appSecret` | String | Required for Feishu | App Secret from QR setup. Override with `FEISHU_APP_SECRET`. |
+| `im.feishu.ownerOpenId` | String | Required for Feishu | Open ID of the authorized user for this app. Override with `FEISHU_OWNER_OPEN_ID`. |
+| `im.feishu.domain` | `"feishu"` \| `"lark"` | Defaults to `"feishu"` | Use `"lark"` for an international Lark tenant. Override with `FEISHU_DOMAIN`. |
+| `im.telegram.token`    | String                             | Required for Telegram                                      | Bot token from BotFather. Override with `TELEGRAM_BOT_TOKEN`.                                                                                                                                       |
+| `im.telegram.ownerId`  | Positive integer or numeric string | Required for Telegram                                      | Your numeric Telegram user ID. Override with `TELEGRAM_OWNER_ID`.                                                               |
+| `im.telegram.proxyUrl` | String                             | Optional; inherits environment proxy settings when omitted | Supports HTTP or HTTPS proxy URLs. Set to `""` to connect directly. Override with `TELEGRAM_PROXY_URL`.                                                                                            |
+| `updateProxyUrl` | String | Optional | Proxy URL for Tellrun update checks. Override with `TELLRUN_UPDATE_PROXY_URL`. |
 | `defaultAgent`      | `"codex"` \| `"agy"`               | Optional; defaults to the first configured agent           | Default active coding agent. Can be overridden with `TELLRUN_AGENT`.                                                                                                     |
 | `agents.codex.path` | String                             | Optional (at least one agent required)                     | Codex CLI command or executable path. Can be overridden with `CODEX_PATH`.                                                                                               |
 | `agents.agy.path`   | String                             | Optional (at least one agent required)                     | Antigravity CLI (`agy`) command or executable path. Can be overridden with `AGY_PATH`. Both `codex` and `agy` can be configured together and switched live via `/agent`. |
 
-Configuration is read when the process starts. Run `tellrun restart` after editing the file manually.
+If you configure a Feishu bot manually, enable the bot and grant the app `im:message.p2p_msg:readonly`, `im:message:send_as_bot`, `im:message:readonly`, and `im:resource`. Subscribe to the `im.message.receive_v1` event and the `card.action.trigger` callback using a persistent connection, then publish the app.
+
+Plugin credentials are stored under the plugin ID in the `im` object. Run `tellrun restart` after editing the file manually.
 
 ## FAQ
 
 ### Why is the bot not replying?
 
-Check that you are using a private chat and that your configured user ID is correct. Check whether the machine running Tellrun can reach Telegram. If using a proxy, verify its configuration and connectivity. Inspect `tellrun logs` for errors, or the terminal output if running in the foreground.
+Check that you are using a private chat and that your configured user ID is correct. For Feishu, check that the app is available to your account and that **Events & Callbacks** uses a persistent connection for both the message event (`im.message.receive_v1`) and card actions (`card.action.trigger`). Publish any app configuration changes. For Telegram, check network and proxy connectivity. Inspect `tellrun logs` for errors, or the terminal output if running in the foreground.
 
 ### Will tasks run again after a restart?
 
@@ -207,6 +224,13 @@ Choose to save configuration without starting a background service in the setup 
 | `npm start`     | Run the compiled application                     |
 
 When asking an agent to modify Tellrun itself, run `npm run build` followed by `npm start` so source changes do not trigger a restart during the task.
+
+### Add a bundled IM plugin
+
+1. Create `src/im/plugins/<id>/` using a unique, stable ID. Configuration and saved chats use this ID. In `index.ts`, export the plugin with `defineImPlugin` and declare its capabilities and secret fields. Put the configuration schema, environment variable mappings, and setup prompts in `config.ts`. See the [plugin contract](src/im/plugin.ts) and the [Feishu implementation](src/im/plugins/feishu/).
+2. Have `createConnection` load `connection.ts`. Its `initialize` method returns the plugin, bot account, and authorized user IDs. Use `start` to receive authorized events and pass them to `handleMessage`. Implement `deliver(reply)` to send or edit a message in `reply.chatId` and return the platform message ID. The runtime manages each plugin’s queues, delivery receipts and retries. Implement `classifyDeliveryError` for known SDK errors and supply the platform’s retry delay when available. Put file handling in `attachments.ts` and expose the inbound loader as `prepareAttachments`. In `stop`, cancel pending work immediately and return a promise if releasing resources takes time. Tellrun waits for cleanup before exiting.
+3. Reconnect inside the plugin after temporary network failures. Use `reportStatus` to report reconnection and recovery. If the platform permanently rejects the connection, report a stopped state with a brief, credential-free reason and let `start` resolve so other plugins can stay online. A rejection from `start` stops the service, for example when shared state can no longer be saved reliably.
+4. Import the plugin from its `index.js` entry in `src/im/registry.ts` and add it to the built-in list. Run `npm run check` and `npm test`. The registered plugin ships in the npm package. See the [registry](src/im/registry.ts) and [plugin tests](test/im-plugins.test.ts).
 
 ## License
 

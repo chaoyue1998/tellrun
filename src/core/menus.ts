@@ -1,11 +1,23 @@
 import type { State } from "./schema.js";
-import type { AgentModel, AgentOption, AgentSessionPage, IncomingMessage } from "./types.js";
+import type {
+  AgentModel,
+  AgentOption,
+  AgentSessionPage,
+  IncomingMessage,
+  MessageId,
+} from "./types.js";
 import { listPageSize } from "./types.js";
 
 export function createMenus(context: {
   read: () => Pick<State, "channels" | "outbox">;
+  canEdit: (platform: string) => boolean;
   update: <T>(action: () => T) => T;
-  switchAgent: (channelId: number, agentId: string, label: string, keepMessageId?: number) => void;
+  switchAgent: (
+    channelId: number,
+    agentId: string,
+    label: string,
+    keepMessageId?: MessageId,
+  ) => void;
   enqueueReply: (
     channelId: number,
     text: string,
@@ -23,7 +35,7 @@ export function createMenus(context: {
   function closeMenu(
     channelId: number,
     key: "permissionMenu" | "modelMenu" | "agentMenu" | "sessionMenu" | "cwdMenu",
-    keepMessageId?: number,
+    keepMessageId?: MessageId,
   ) {
     const state = context.read();
     const channel = state.channels.find((item) => item.id === channelId);
@@ -39,9 +51,10 @@ export function createMenus(context: {
           reply.sessionMenuId !== menu.id &&
           reply.cwdMenuId !== menu.id,
       );
-    for (const message of menu.messages)
-      if (message.messageId !== keepMessageId)
-        context.enqueueReply(channelId, message.text, { messageId: message.messageId });
+    if (context.canEdit(channel.platform))
+      for (const message of menu.messages)
+        if (message.messageId !== keepMessageId)
+          context.enqueueReply(channelId, message.text, { messageId: message.messageId });
     channel[key] = null;
   }
 
@@ -53,6 +66,7 @@ export function createMenus(context: {
       kind === "cwd"
         ? `Directory: ${channel.cwd}\nDirectories · Page ${menu.page + 1}/${Math.ceil(menu.options.length / listPageSize)}\nTap a directory to switch and start a new session.\nUse /cwd /absolute/path to enter another directory.`
         : `Sessions · Page ${menu.page + 1}\n${menu.options.length ? "Tap a session to switch." : "No sessions on this page. Go back or refresh with /list."}`;
+    if (!context.canEdit(channel.platform)) menu.messages = [];
     const message = menu.messages[0];
     if (message) message.text = text;
     context.enqueueReply(channelId, text, {
@@ -341,7 +355,9 @@ export function createMenus(context: {
                 id: effort.id,
                 label: `${effort.id}${effort.id === defaultEffort ? " (default)" : ""}`,
               })),
-              messages: [{ messageId: content.messageId, text }],
+              messages: context.canEdit(current.platform)
+                ? [{ messageId: content.messageId, text }]
+                : [],
             };
             context.enqueueReply(channelId, text, {
               messageId: content.messageId,

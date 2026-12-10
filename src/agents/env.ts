@@ -3,6 +3,7 @@ import { homedir, userInfo } from "node:os";
 import { basename, delimiter, dirname } from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
+import { isImEnv } from "../im/registry.js";
 
 let shellEnvPromise: Promise<NodeJS.ProcessEnv | null> | undefined;
 
@@ -50,13 +51,14 @@ export async function loadAgentEnv(agentName: string): Promise<{
     if (loaded) {
       env = loaded;
     } else {
-      unavailableReason = `${agentName} is unavailable: failed to load the user shell environment. Check your shell startup scripts for errors or prompts, then send /restart.`;
+      unavailableReason = `${agentName} is unavailable: failed to load the user shell environment. Check your shell startup scripts for errors or prompts, then restart Tellrun.`;
     }
   }
   env = Object.fromEntries(
     Object.entries(env).filter(
       ([key]) =>
-        !/^(TELEGRAM_|TELLRUN_|CODEX_PATH$|AGY_PATH$|NOTIFY_SOCKET$|INVOCATION_ID$)/.test(key),
+        !isImEnv(key) &&
+        !/^(TELLRUN_|CODEX_PATH$|AGY_PATH$|NOTIFY_SOCKET$|INVOCATION_ID$)/.test(key),
     ),
   );
   env.PATH = [env.PATH, dirname(process.execPath)].filter(Boolean).join(delimiter);

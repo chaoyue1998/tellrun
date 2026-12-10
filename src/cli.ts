@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { chmodSync, existsSync, mkdirSync } from "node:fs";
+import { chmodSync, mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import * as p from "@clack/prompts";
 import { Command, CommanderError } from "commander";
@@ -9,34 +9,30 @@ import { createAgent } from "./agents/index.js";
 import {
   type AgentType,
   agentDefinitions,
+  agentSettingsSchema,
   agentTypes,
   appDirectory,
-  type Config,
+  asRecord,
+  buildConfigInput,
   configSchema,
   configuredAgents,
-  loadConfig,
+  readConfigFile,
 } from "./config.js";
+import { imPlugins } from "./im/registry.js";
 import { manageService } from "./service.js";
+import { requireAnswer } from "./setup-prompts.js";
 import { writeJson } from "./storage/json.js";
 import { uninstall } from "./uninstall.js";
 import { tellrunVersion } from "./updates.js";
 
 const program = new Command()
   .name("tellrun")
-  .description("Chat with AI coding agents via Telegram")
+  .description("Chat with AI coding agents via IM plugins")
   .version(tellrunVersion, "-V, --version", "Show version")
   .helpOption("-h, --help", "Show help")
   .addHelpCommand("help [command]", "Show command help")
   .showHelpAfterError()
   .exitOverride();
-
-function requireAnswer<T>(value: T): Exclude<T, symbol> {
-  if (p.isCancel(value) || typeof value === "symbol") {
-    p.cancel("Setup cancelled. Config unchanged.");
-    throw new CommanderError(130, "setup.cancelled", "Setup cancelled.");
-  }
-  return value as Exclude<T, symbol>;
-}
 
 program
   .command("setup")
@@ -46,48 +42,28 @@ program
       throw new Error("Run tellrun setup in an interactive terminal.");
     }
     p.intro("Tellrun setup");
-    let current: Config | undefined;
+    let saved: Record<string, unknown> = {};
     try {
-      current = loadConfig();
+      saved = readConfigFile();
     } catch {
-      if (existsSync(join(appDirectory, "config.json"))) {
-        p.log.warn("Could not load config. It will be kept until you save.");
-      }
+      p.log.warn("Could not load config. It will be kept until you save.");
     }
     p.log.info("Config: ~/.tellrun/config.json");
 
-    const token = requireAnswer(
-      await p.text({
-        message: current ? "Telegram bot token (blank to keep)" : "Telegram bot token",
-        validate: (value) =>
-          configSchema.shape.telegram.shape.token.safeParse(
-            value?.trim() || current?.telegram.token,
-          ).success
-            ? undefined
-            : "Enter a valid bot token.",
+    const savedDraft = buildConfigInput(saved, {});
+    const draft = buildConfigInput(saved, process.env);
+    const savedSettings = agentSettingsSchema.safeParse(savedDraft).data;
+    const current = agentSettingsSchema.safeParse(draft).data ?? savedSettings;
+    const enabledIms = requireAnswer(
+      await p.multiselect<string>({
+        message: "Enabled IM plugins (space to toggle, enter to confirm)",
+        initialValues: Array.isArray(draft.enabledIms)
+          ? draft.enabledIms.filter((id): id is string => imPlugins.has(id))
+          : [],
+        required: true,
+        options: Array.from(imPlugins.values(), ({ id, label }) => ({ value: id, label })),
       }),
     );
-    const ownerId = requireAnswer(
-      await p.text({
-        message: "Your Telegram user ID",
-        initialValue: current ? String(current.telegram.ownerId) : "",
-        validate: (value) =>
-          configSchema.shape.telegram.shape.ownerId.safeParse(value).success
-            ? undefined
-            : "Enter a positive numeric user ID.",
-      }),
-    );
-    const proxyUrl = requireAnswer(
-      await p.text({
-        message: "Telegram proxy URL (optional)",
-        initialValue: current?.telegram.proxyUrl ?? "",
-        validate: (value) =>
-          configSchema.shape.telegram.shape.proxyUrl.safeParse(value).success
-            ? undefined
-            : "Enter a valid http:// or https:// proxy URL, or leave blank.",
-      }),
-    );
-
     const detected = await Promise.all(
       agentTypes.map(
         async (type) =>
@@ -119,6 +95,7 @@ program
     );
 
     const agentEntries: Partial<Record<AgentType, { path: string }>> = {};
+    const availableAgents: AgentType[] = [];
     for (const type of enabledAgents) {
       const definition = agentDefinitions[type];
       const initialValue =
@@ -134,11 +111,25 @@ program
             value?.trim() ? undefined : `Enter a ${definition.label} command or path.`,
         }),
       );
-      const executable = await which(enteredPath.trim(), { nothrow: true });
-      if (!executable)
-        throw new Error(`${definition.label} not found. Check its path; config unchanged.`);
-      agentEntries[type] = { path: resolve(executable) };
+      const requested = enteredPath.trim();
+      const executable = await which(requested, { nothrow: true });
+      const path = executable ? resolve(executable) : requested;
+      const agent = executable ? await createAgent(type, path).catch(() => undefined) : undefined;
+      agent?.disconnect();
+      if (agent && !agent.unavailableReason) availableAgents.push(type);
+      else {
+        if (requested !== savedSettings?.agents[type]?.path)
+          throw new Error(
+            `${definition.label} check failed. Check its path and permissions; config unchanged.`,
+          );
+        p.log.warn(
+          `${definition.label} is currently unavailable at its configured path (${path}).`,
+        );
+      }
+      agentEntries[type] = { path };
     }
+    if (!availableAgents.length)
+      throw new Error("At least one enabled coding agent must be available to save this config.");
 
     const defaultAgent: AgentType =
       enabledAgents.length > 1
@@ -151,7 +142,9 @@ program
                   : (enabledAgents[0] ?? "codex"),
               options: enabledAgents.map((type) => ({
                 value: type,
-                label: agentDefinitions[type].label,
+                label: availableAgents.includes(type)
+                  ? agentDefinitions[type].label
+                  : `${agentDefinitions[type].label} (unavailable)`,
               })),
             }),
           )
@@ -176,29 +169,30 @@ program
         )
       : "later";
 
-    const trimmedProxyUrl = proxyUrl.trim();
+    const selected = buildConfigInput(saved, process.env, { selectedIms: enabledIms });
+    const im = { ...asRecord(selected.im) };
+    for (const id of enabledIms) {
+      const plugin = imPlugins.get(id);
+      if (!plugin) throw new Error(`Unknown IM plugin: ${id}.`);
+      const stored = asRecord(savedDraft.im)[id];
+      if (!plugin.schema.safeParse(im[id]).success && plugin.schema.safeParse(stored).success) {
+        p.log.warn(
+          `Invalid ${plugin.label} environment overrides. Using the saved credentials for setup.`,
+        );
+        im[id] = stored;
+      }
+      im[id] = await plugin.configure(im[id]);
+    }
+    const updateProxy = configSchema.shape.updateProxyUrl.safeParse(selected.updateProxyUrl);
     const config = configSchema.parse({
-      telegram: {
-        token: token.trim() || current?.telegram.token,
-        ownerId,
-        ...(trimmedProxyUrl ? { proxyUrl: trimmedProxyUrl } : {}),
-      },
+      enabledIms,
+      im,
+      updateProxyUrl: updateProxy.success
+        ? updateProxy.data
+        : configSchema.shape.updateProxyUrl.safeParse(savedDraft.updateProxyUrl).data,
       defaultAgent,
       agents: agentEntries,
     });
-
-    for (const entry of configuredAgents(config)) {
-      const definition = agentDefinitions[entry.type];
-      try {
-        const agent = await createAgent(entry.type, entry.path);
-        agent.disconnect();
-      } catch {
-        throw new Error(
-          `${definition.label} check failed. Check its path and permissions; config unchanged.`,
-        );
-      }
-    }
-
     mkdirSync(appDirectory, { recursive: true, mode: 0o700 });
     chmodSync(appDirectory, 0o700);
     writeJson(join(appDirectory, "config.json"), config);
