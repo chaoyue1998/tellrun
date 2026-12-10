@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { LarkChannel, type NormalizedMessage } from "@larksuiteoapi/node-sdk";
+import { LarkChannel, type NormalizedMessage } from "@larksuite/channel";
 import { Api, GrammyError } from "grammy";
 import { pino } from "pino";
 import { createRelayService } from "../src/core/relay.js";
@@ -186,7 +186,7 @@ test("both IMs run tasks and deliver to the originating chat while Telegram is r
     assert.match(telegramReplies[0]?.payload ?? "", /result for telegram task/);
     assert.deepEqual(
       feishuReplies.map((r) => r.chat),
-      ["oc_owner"],
+      ["ou_owner"],
     );
     assert.match(feishuReplies[0]?.payload ?? "", /result for feishu task/);
   }

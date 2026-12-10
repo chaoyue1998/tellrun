@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { access, constants, stat } from "node:fs/promises";
 import type { Readable } from "node:stream";
-import type { LarkChannel, NormalizedMessage } from "@larksuiteoapi/node-sdk";
+import type { LarkChannel, NormalizedMessage } from "@larksuite/channel";
 import { AttachmentError } from "../../../core/attachments.js";
 import type { AgentAttachment, Attachment } from "../../../core/types.js";
 import { createAttachmentLoader } from "../../../storage/attachments.js";

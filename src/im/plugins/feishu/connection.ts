@@ -1,13 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout } from "node:timers/promises";
-import {
-  createLarkChannel,
-  Domain,
-  defaultHttpInstance,
-  LarkChannelError,
-  LoggerLevel,
-  type NormalizedMessage,
-} from "@larksuiteoapi/node-sdk";
+import { createLarkChannel, LarkChannelError, type NormalizedMessage } from "@larksuite/channel";
+import { Domain, LoggerLevel } from "@larksuiteoapi/node-sdk";
 import { AttachmentError } from "../../../core/attachments.js";
 import { isChatCommand } from "../../../core/commands.js";
 import type { IncomingMessage } from "../../../core/types.js";
@@ -18,9 +12,8 @@ import {
   feishuAttachments,
   sendFeishuAttachment,
 } from "./attachments.js";
-import type { FeishuConfig } from "./config.js";
-
-const ignoreSdkLog = () => {};
+import { type FeishuConfig, feishuSdkLogger } from "./config.js";
+import { feishuMenuClick, feishuMenuEvent } from "./menu.js";
 
 function incomingContent(message: NormalizedMessage): IncomingMessage["content"] {
   switch (message.rawContentType) {
@@ -86,7 +79,7 @@ function failureCode(error: unknown) {
   } | null;
   const status = http?.response?.status;
   const apiCode = http?.response?.data?.code;
-  // IM's per-chat frequency limit uses HTTP 400; SDK 1.77 classifies it as target_revoked.
+  // IM can report a per-chat frequency limit as HTTP 400.
   if (status === 429 || apiCode === 230020 || apiCode === 99991400 || apiCode === 99991401)
     return "rate_limited";
   if (status === 401 || status === 403) return "permission_denied";
@@ -105,24 +98,21 @@ export function createFeishuConnection(
   { handleMessage, state, logger, reportStatus }: ImContext,
 ) {
   const source = { platform: "feishu", accountId: config.appId, userId: config.ownerOpenId };
-  defaultHttpInstance.defaults.timeout = 60_000;
+  // Bot-menu clicks carry only the operator's open_id, which also addresses their DM for sends.
+  const identity = { ...source, chatId: source.userId };
+  let ownerDmChatId: string | undefined;
   const channel = createLarkChannel({
     appId: config.appId,
     appSecret: config.appSecret,
     domain: config.domain === "lark" ? Domain.Lark : Domain.Feishu,
     source: "tellrun",
-    // SDK diagnostics can include raw HTTP requests and app credentials.
     loggerLevel: LoggerLevel.error,
-    logger: {
-      error: ignoreSdkLog,
-      warn: ignoreSdkLog,
-      info: ignoreSdkLog,
-      debug: ignoreSdkLog,
-      trace: ignoreSdkLog,
-    },
+    logger: feishuSdkLogger,
     policy: { dmMode: "allowlist", dmAllowlist: [source.userId] },
     // Each event has its own command, reply target and attachment source message.
     safety: { batch: { text: { delayMs: 0 } } },
+    httpTimeoutMs: 60_000,
+    connectTimeoutMs: 15_000,
     handshakeTimeoutMs: 15_000,
   });
   const shutdown = new AbortController();
@@ -130,6 +120,23 @@ export function createFeishuConnection(
   let connecting: Promise<void> | undefined;
   let closing: Promise<void> | undefined;
   let connected = false;
+
+  async function receive(eventId: string, content: IncomingMessage["content"]) {
+    try {
+      await handleMessage({ channel: identity, eventId, content });
+    } catch (error) {
+      if (!shutdown.signal.aborted) inbound.resolve({ error });
+    }
+  }
+
+  channel.onRawEvent(feishuMenuEvent, async (payload) => {
+    if (shutdown.signal.aborted) return;
+    const parsed = feishuMenuClick.safeParse(payload);
+    if (!parsed.success) return;
+    const { app_id, operator, event_id, event_key } = parsed.data;
+    if (app_id !== source.accountId || operator.operator_id.open_id !== source.userId) return;
+    await receive(`menu:${event_id}`, { type: "command", name: event_key, args: "" });
+  });
 
   channel.on({
     message: async (message) => {
@@ -139,20 +146,11 @@ export function createFeishuConnection(
         message.senderId !== source.userId
       )
         return;
-      try {
-        await handleMessage({
-          channel: { ...source, chatId: message.chatId },
-          eventId: message.messageId,
-          content: incomingContent(message),
-        });
-      } catch (error) {
-        if (!shutdown.signal.aborted) inbound.resolve({ error });
-      }
+      ownerDmChatId = message.chatId;
+      await receive(message.messageId, incomingContent(message));
     },
     cardAction: async (event) => {
       if (shutdown.signal.aborted || event.operator.openId !== source.userId) return;
-      const identity = { ...source, chatId: event.chatId };
-      // Callbacks omit chatType. Only DMs previously accepted from this owner exist in state.
       const channelId = state.channelId(identity);
       if (channelId === undefined) return;
       const value = event.action.value;
@@ -167,6 +165,17 @@ export function createFeishuConnection(
         return;
       const content = parseButton(value.data, event.messageId);
       if (!content) return;
+      // When a menu opens the first card (or after a restart), no DM message has supplied its chat ID yet.
+      if (!ownerDmChatId) {
+        try {
+          if ((await channel.getChatMode(event.chatId)) !== "p2p") return;
+          ownerDmChatId ??= event.chatId;
+        } catch (error) {
+          logger.warn({ errorCode: failureCode(error) }, "Could not verify Feishu card chat");
+          return { toast: { type: "error", content: "Could not verify this chat. Try again." } };
+        }
+      }
+      if (event.chatId !== ownerDmChatId || shutdown.signal.aborted) return;
       try {
         const response = await handleMessage({
           channel: identity,

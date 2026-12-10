@@ -1,6 +1,7 @@
 import * as p from "@clack/prompts";
 import { z } from "zod";
 import { requireAnswer } from "../../../setup-prompts.js";
+import { configureFeishuMenu, feishuMenuEvent } from "./menu.js";
 
 export const feishuSchema = z.strictObject({
   appId: z
@@ -16,6 +17,16 @@ export const feishuSchema = z.strictObject({
 });
 export type FeishuConfig = z.output<typeof feishuSchema>;
 
+// SDK diagnostics can include raw HTTP requests and app credentials.
+const ignoreSdkLog = () => {};
+export const feishuSdkLogger = {
+  error: ignoreSdkLog,
+  warn: ignoreSdkLog,
+  info: ignoreSdkLog,
+  debug: ignoreSdkLog,
+  trace: ignoreSdkLog,
+};
+
 export function feishuEnv(env: NodeJS.ProcessEnv): Record<string, string> {
   return {
     ...(env.FEISHU_APP_ID !== undefined && { appId: env.FEISHU_APP_ID }),
@@ -26,6 +37,32 @@ export function feishuEnv(env: NodeJS.ProcessEnv): Record<string, string> {
 }
 
 export async function configureFeishu(value?: unknown): Promise<FeishuConfig> {
+  const config = await selectFeishuBot(value);
+  const { Client, Domain, defaultHttpInstance } = await import("@larksuiteoapi/node-sdk");
+  defaultHttpInstance.defaults.timeout = 60_000;
+  const client = new Client({
+    appId: config.appId,
+    appSecret: config.appSecret,
+    domain: config.domain === "lark" ? Domain.Lark : Domain.Feishu,
+    logger: feishuSdkLogger,
+  });
+  const consoleUrl =
+    config.domain === "lark" ? "https://open.larksuite.com" : "https://open.feishu.cn";
+  const appUrl = `${consoleUrl}/app/${config.appId}`;
+  try {
+    await configureFeishuMenu(client);
+    p.log.info(
+      `Bot menu configured. Publish the app version to show it in chat: ${appUrl}/version`,
+    );
+  } catch {
+    p.log.warn(
+      `Bot menu setup is incomplete. Check connectivity, grant application:application:patch, and publish any pending permission changes at ${appUrl}. Then rerun tellrun setup with this bot.`,
+    );
+  }
+  return config;
+}
+
+async function selectFeishuBot(value?: unknown): Promise<FeishuConfig> {
   const credentials = feishuSchema.omit({ ownerOpenId: true }).strip().safeParse(value).data;
   const action = requireAnswer(
     await p.select<"create" | "existing">({
@@ -75,9 +112,11 @@ export async function configureFeishu(value?: unknown): Promise<FeishuConfig> {
           "im:message:send_as_bot",
           "im:message:readonly",
           "im:resource",
+          "im:chat:read",
+          "application:application:patch",
         ],
       },
-      events: { items: { tenant: ["im.message.receive_v1"] } },
+      events: { items: { tenant: ["im.message.receive_v1", feishuMenuEvent] } },
       callbacks: { items: ["card.action.trigger"] },
     },
     onQRCodeReady({ url, expireIn }) {
