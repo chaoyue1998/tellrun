@@ -1,6 +1,6 @@
 {
   "name": "tellrun",
-  "version": "2.5.5",
+  "version": "3.0.0",
   "description": "Self-hosted Telegram and Feishu bot for remote AI coding with OpenAI Codex CLI and Antigravity CLI, persistent sessions, and streaming replies.",
   "keywords": [
     "agent-bot",
