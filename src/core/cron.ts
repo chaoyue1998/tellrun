@@ -1,5 +1,5 @@
 import { Cron } from "croner";
-import { truncateText } from "./reply-text.js";
+import { truncateText } from "../text.js";
 import { activeTaskStatuses, type State } from "./schema.js";
 import type { ChannelIdentity } from "./types.js";
 
