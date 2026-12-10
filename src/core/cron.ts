@@ -1,4 +1,5 @@
 import { Cron } from "croner";
+import { truncateText } from "./reply-text.js";
 import { activeTaskStatuses, type State } from "./schema.js";
 import type { ChannelIdentity } from "./types.js";
 
@@ -225,7 +226,7 @@ export function createCrons(context: {
         const task = context.createTask(channel, cron, scheduledAt);
         context.enqueueReply(
           channel.id,
-          `Cron #${cron.id} queued task #${task.id}.\nScheduled: ${formatTime(scheduledAt, cron.timezone)} (${cron.timezone})\nDirectory: ${cron.cwd}\nTask: ${cron.prompt}`,
+          `Cron #${cron.id} queued task #${task.id}.\nScheduled: ${formatTime(scheduledAt, cron.timezone)} (${cron.timezone})\nDirectory: ${cron.cwd}\nTask: ${truncateText(cron.prompt, 50)}`,
         );
       });
     },

@@ -1,8 +1,17 @@
+import { truncateText } from "../core/reply-text.js";
 import type { CoreState } from "../core/state.js";
 import { type IncomingMessage, listPageSize, type MessageId } from "../core/types.js";
 
 type Reply = NonNullable<ReturnType<CoreState["claimReply"]>>;
 type Button = { text: string; data: string };
+const buttonLabelLimit = 50;
+
+function truncateButtonLabel(
+  label: string,
+  onOverflow = (characters: readonly string[]) => characters.slice(0, buttonLabelLimit).join(""),
+) {
+  return truncateText(label, buttonLabelLimit, { unit: "codePoint", onOverflow });
+}
 
 export function parseButton(
   data: string,
@@ -56,10 +65,13 @@ export function replyButtons(reply: Reply): Button[][] {
     const offset = reply.cwdMenu ? list.page * listPageSize : 0;
     const options = list.options.slice(offset, offset + listPageSize);
     const rows = options.map((option, index) => {
-      const label =
-        reply.cwdMenu && [...option.label].length > 50
-          ? `${option.label.startsWith("✓ ") ? "✓ " : ""}…${[...option.id].slice(-46).join("")}`
-          : [...option.label].slice(0, 50).join("");
+      const label = truncateButtonLabel(
+        option.label,
+        reply.cwdMenu
+          ? () =>
+              `${option.label.startsWith("✓ ") ? "✓ " : ""}…${[...option.id].slice(-46).join("")}`
+          : undefined,
+      );
       return [
         {
           text: `${index + 1}. ${label}`,
@@ -81,8 +93,7 @@ export function replyButtons(reply: Reply): Button[][] {
   }
 
   const menu = reply.permissionMenu ?? reply.modelMenu ?? reply.agentMenu;
-  const numbered = (label: string, index: number) =>
-    `${index + 1}. ${[...label].slice(0, 50).join("")}`;
+  const numbered = (label: string, index: number) => `${index + 1}. ${truncateButtonLabel(label)}`;
   if (menu && menu.expiresAt > now)
     return menu.options.map((option, index) => [
       {
