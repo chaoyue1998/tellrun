@@ -2,120 +2,86 @@
   <img src="docs/assets/tellrun-icon.png" alt="Tellrun icon" width="128" height="128" />
 </p>
 
-# Tellrun — Telegram and Feishu Bot for AI Coding Agents
+# Tellrun
 
-**Tellrun connects Telegram, Feishu (Lark), or both to OpenAI Codex CLI or Antigravity CLI (`agy`) on your server.** Install it with npm and use the CLI you already have. Tellrun saves its configuration and task state in local JSON files, so there’s no database service to manage.
-
-From a private chat on your phone or desktop, send coding tasks, resume a session, and read replies as they stream in.
+Tellrun connects a private Telegram or Feishu (Lark) chat to OpenAI Codex CLI or Antigravity CLI on your server. Send tasks and attachments, approve actions, and read replies as they stream in.
 
 **English** | [简体中文](https://github.com/chaoyue1998/tellrun/blob/main/README.zh-CN.md)
 
 [npm](https://www.npmjs.com/package/tellrun) · [GitHub](https://github.com/chaoyue1998/tellrun) · [Report an issue](https://github.com/chaoyue1998/tellrun/issues)
 
-[Quick start](#install-and-connect-a-bot) · [Chat commands](#chat-commands) · [Terminal commands](#terminal-commands) · [Configuration](#configuration-and-data) · [FAQ](#faq) · [Local development](#local-development)
-
 ## Features
 
-- **Remote coding**: send tasks in a private chat with your bot and let your coding agent execute them on your server.
-- **Images and files**: send screenshots, photos, or files with task instructions, including while a task is running.
-- **Session management**: select a project with `/cwd`, create named sessions with `/new`, and use the buttons in `/list` to select and resume conversations.
-- **Live feedback**: see live Markdown replies updated in place with headings, lists, tables, and code blocks, while continuing to send commands and additional instructions.
-- **Task control**: check status and the latest result, interrupt a task and continue chatting, and retain the current conversation and task state across restarts.
-- **Scheduled tasks**: create five-field cron schedules with `/cron`, using the server timezone, and receive results in the same chat.
-- **Approvals and questions**: use buttons for command, file, and permission approvals; select options or reply directly to questions, with answers submitted after all questions are answered.
-- **Permission modes**: use `/permissions` to choose one of the active agent's permission modes, saved for subsequent tasks.
+- Send **images and files** with a task or add them while it runs. Telegram accepts task instructions in attachment captions. For a standalone screenshot, photo, or file in Feishu, send instructions in a separate message.
+- Manage **sessions** with `/cwd` to choose a project, `/new` to start a named session, and the buttons in `/list` to resume one.
+- Read **live Markdown replies** with headings, lists, tables, and code blocks. Replies update in place while you send commands or add instructions.
+- Use **task controls** to check status and recent results, interrupt a task, and continue the conversation. Tellrun keeps session and task state across restarts.
+- Create **scheduled tasks** with `/cron` using five-field cron expressions. Schedules use the server’s time zone and deliver results in chat.
+- Handle **approvals and questions** in chat. Use buttons to approve commands, file changes, and permissions. Choose an answer or reply to the question message. Tellrun submits the answers once every question has a response.
 
 ## Install and connect a bot
 
 ### 1. Prerequisites
 
-- **The latest stable release of a supported coding agent CLI**. Install and sign in as the same operating system user that will run Tellrun, and confirm it works in your terminal.
-  - **[Codex CLI](https://github.com/openai/codex)** (`codex`)
-  - **[Antigravity CLI](https://antigravity.google/)** (`agy`)
-- **Node.js ≥ 24.5.0** (installed automatically by the one-line script on Linux and macOS if missing or outdated).
+- Install the latest stable version of a supported **coding agent CLI**. Sign in as the operating system user who will run Tellrun and confirm the CLI works in your terminal.
+  - [Codex CLI](https://github.com/openai/codex) (`codex`)
+  - [Antigravity CLI](https://antigravity.google/) (`agy`)
 
 ### 2. Install and configure
 
-**One-command install and upgrade on Linux / macOS**
+**One-command install and upgrade on Linux and macOS**
 
-For a first-time install, run the following command in a terminal and follow the setup prompts.
+For a first installation, run the command in a terminal and follow the setup prompts.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/chaoyue1998/tellrun/main/install.sh | sh
 ```
 
-**Or with npm:**
+**Install with npm**
 
 ```sh
 npm install -g tellrun
 tellrun setup
 ```
 
-Tellrun ships with Telegram and Feishu (Lark) plugins. Run `tellrun setup` and select one or more plugins.
-
-- **Feishu (Lark)**. Scan the terminal QR code with Feishu or Lark, or open the displayed link. Confirm the bot application and its permissions. Tellrun saves the app credentials and the scanning user's Open ID locally. If Feishu omits that ID, setup prompts for your Open ID for this app (`ou_…`). The bot accepts private messages from this user and connects over an outbound WebSocket.
-- **Telegram**. Enter the bot token from BotFather and your numeric Telegram user ID.
-
-Select and configure both plugins to keep both bots online in one Tellrun process. Each private chat keeps its selected session and schedules, and receives replies to the tasks it starts. Send `/status` from either bot to see the connection state of every enabled IM.
-
-If a configured agent CLI fails its startup check, Tellrun can start with another available CLI. Chats keep their selected agent and session. Use `/agent` to switch. If every configured CLI is unavailable, startup reports the failures.
-
-### 3. Start a private chat
-
-Open a private chat with your bot and send these messages one at a time. Replace the example path with an existing absolute project path on your server:
-
-```text
-/start
-/cwd /home/you/projects/my-app
-Help me understand this project. Explain its main modules and how to run it.
-```
-
-Without `/cwd`, the working directory defaults to the directory where the service starts. Background services start in the current user's home directory. Changing directories starts a new conversation.
-
 ## Chat commands
 
-In Feishu, send commands such as `/status` as chat messages. In Telegram, you can also select commands from the menu beside the chat input.
-
-| Command               | Purpose                                                                                                 |
-| --------------------- | ------------------------------------------------------------------------------------------------------- |
-| `/agent [name]`       | Switch the active coding agent (`codex`, `agy`) using buttons or by name                                |
-| `/new [name]`         | Create and select a session, with an optional name                                                      |
-| `/list`               | Browse project sessions, 10 per page, with Previous / Next buttons; tap a session to switch             |
-| `/cwd`                | Show the current directory and browse project directories, 10 per page                                  |
-| `/cwd /absolute/path` | Change the working directory and start a new conversation                                               |
-| `/status`             | Show each enabled IM’s connection state, version updates, directory, session, model, permissions, and tasks   |
-| `/usage [agent\|all]` | Show quota limits, reset times, and usage statistics for the active agent, a named agent, or all agents |
-| `/last [count]`       | Send recent finished turns with full questions and replies (default: 1)                                 |
-| `/interrupt`          | Interrupt the task in the selected session                                                              |
-| `/model`              | Show the current selection and choose model and reasoning effort                                        |
-| `/permissions`        | Choose the permission mode for subsequent tasks                                                         |
-| `/cron`               | List, create, delete, enable, or disable scheduled tasks                                                |
-| `/restart`            | Restart Tellrun and reload configuration while preserving session and task state                        |
-| `/update`             | Check for and install Tellrun updates automatically, then restart                                       |
-| `/help`, `/start`     | Show usage instructions                                                                                 |
+| Command                  | Purpose                                                                   |
+| ------------------------ | ------------------------------------------------------------------------- |
+| `/cwd [path]`            | Browse projects or switch to an absolute path and start a new session.    |
+| `/new [name]`, `/list`   | Create a session or resume one in the current project.                    |
+| `/agent [name]`          | Switch coding agents.                                                     |
+| `/model`, `/permissions` | Choose a model and reasoning effort, or set permissions for future tasks. |
+| `/status`                | Check bot connections and active tasks.                                   |
+| `/usage [agent\|all]`    | Show quotas and usage.                                                    |
+| `/last [count]`          | Read recent questions and replies in the selected session.                |
+| `/interrupt`             | Interrupt the task in the selected session.                               |
+| `/cron`                  | List this chat’s schedules and their IDs.                                 |
+| `/restart`, `/update`    | Restart with the current configuration, or check for and install updates. |
+| `/help`, `/start`        | Show chat commands.                                                       |
 
 ### Session management
 
-Sessions are stored by each agent. Creating or switching sessions preserves your current model and permission settings. Use `/new`, `/list`, `/cwd`, and their buttons while tasks run. After switching, sending a message starts a task immediately in the selected session, even in the same directory. Messages in a session with an active task add to that task.
+Each agent stores its own sessions. Creating or switching sessions preserves your current model and permission settings. You can use `/new`, `/list`, `/cwd`, and their buttons while tasks run. Switch to an idle session and send a message to start another task, even in the same directory. To add instructions to a running task or interrupt it, select its session in the chat that started it.
 
-- **Choose a directory**: `/cwd` collects and deduplicates project directories from the active agent's sessions (excluding archived and subagent sessions in Codex). The current directory appears first with ✓; others follow most recently used order. Browse 10 per page with Previous / Next buttons, then tap to switch. Choosing a different directory starts a new conversation; choosing the current directory keeps the session. Use `/cwd /absolute/path` to enter a new directory. Lists expire after 10 minutes. You can browse, turn pages, and switch while tasks are running. Missing or inaccessible directories report an error when selected.
-- **View and switch**: `/list` shows sessions whose working directory exactly matches the current directory, ordered by most recently updated, 10 per page. Use Previous / Next to update the same message and view the page number. Tap a session to switch; ✓ marks the current session. The list includes sessions created by Tellrun and other clients of the active agent (excluding archived and subagent sessions in Codex). Lists expire after 10 minutes; use `/list` again to refresh.
-- **Create a session**: `/new [name]` selects a new session.
-- **Confirm the change**: after creating or switching sessions, wait for confirmation before sending a task. If you cannot confirm that a session was created, check `/list` before deciding whether to retry.
-- **Control tasks**: `/interrupt` interrupts the task in the selected session while other sessions continue. `/status` also lists other active tasks and their session names, using the same naming rules as `/list`; `/last` reads the selected session.
-- **Concurrent output**: each task has its own progress messages, updated in turn. Results, approvals, and attachments identify their task and session. Switching preserves each running task’s directory, model, permissions, and output destination.
+- Use `/cwd` to **choose a directory** from the active agent’s session history. Each directory appears once, with the current one marked ✓ and listed first. Codex excludes archived and subagent sessions and orders the other directories by their most recent session update. Browse 10 directories per page with Previous and Next in the same message. Choosing a different directory starts a new session. Choosing the current one keeps your session. You can also enter `/cwd /absolute/path`. The list expires after 10 minutes and works while tasks run. Selecting a deleted or inaccessible directory displays an error.
+- Use `/list` to **browse and switch sessions** whose working directory exactly matches the current one. The list includes sessions created by Tellrun and other clients of the active agent. Codex lists the most recently updated sessions first and excludes archived and subagent sessions. Each page shows up to 10 sessions. Previous and Next update the page number and list in the same message. Tap a session to switch. A ✓ marks the current session. The paging buttons expire after 10 minutes. Send `/list` again to refresh the list.
+- **Create a session** with `/new [name]`, which also selects it.
+- **Wait for confirmation** after creating or switching sessions before sending a task. If you’re unsure whether a session was created, check `/list` before retrying.
+- **Control tasks** with `/interrupt` to stop the selected session’s task while other sessions continue. `/status` lists other active tasks with the session names used in `/list`. `/last` shows results for the selected session.
+- **Follow concurrent tasks** through their separate progress messages, which update in turn. Results and approvals identify the task and session. Telegram attachments carry the same label. Feishu sends attachments as separate messages in the originating chat. Running tasks keep their directory, model, permissions, and output destination when you switch sessions.
 
 ### Scheduled tasks
 
-| Command                                                    | Purpose                                                                                                                                                                |
-| ---------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `/cron`                                                    | List this chat's schedule IDs, enabled status, expressions, agent, model, reasoning effort, permissions, timezones, directories, task descriptions, and next run times |
-| `/cron add <minute> <hour> <day> <month> <weekday> <task>` | Create and enable a five-field cron schedule; the task description can contain spaces                                                                                  |
-| `/cron del <id>`                                           | Delete a schedule and its pending trigger                                                                                                                              |
-| `/cron enable <id>`                                        | Enable a schedule, starting at the next matching time                                                                                                                  |
-| `/cron disable <id>`                                       | Disable a schedule and clear its pending trigger                                                                                                                       |
+| Command                                                    | Purpose                                                                                                                                                                       |
+| ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/cron`                                                    | List this chat’s schedules, including ID, enabled status, expression, agent, model, reasoning effort, permissions, time zone, directory, task description, and next run time. |
+| `/cron add <minute> <hour> <day> <month> <weekday> <task>` | Create and enable a five-field cron schedule. The task description can contain spaces.                                                                                        |
+| `/cron del <id>`                                           | Delete the schedule and its pending trigger.                                                                                                                                  |
+| `/cron enable <id>`                                        | Enable the schedule starting at the next matching time.                                                                                                                       |
+| `/cron disable <id>`                                       | Disable the schedule and clear its pending trigger.                                                                                                                           |
 
-For example, check the current project at 09:00 server time every weekday:
+This example checks the project every weekday at 09:00 in the server’s time zone.
 
 ```text
 /cron add 0 9 * * 1-5 Check the project and report issues
@@ -123,114 +89,78 @@ For example, check the current project at 09:00 server time every weekday:
 
 ## Terminal commands
 
-Run these commands on the computer or server running Tellrun, as the same operating system user that configured it. Background services use systemd on Linux or launchd on macOS; use `tellrun run` for foreground operation.
+Linux and macOS support background services. On other platforms, use `tellrun run` in the foreground.
 
-| Command                           | Purpose                                                                                                                                         |
-| --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `tellrun setup`                   | Configure interactively, then choose to start the service, enable automatic startup, or save only; requires an interactive terminal             |
-| `tellrun run`                     | Run in the foreground for diagnostics or an external process manager; stop with `Ctrl+C`                                                        |
-| `tellrun start [--enable]`        | Create or update the current user's service definition and start it; add `--enable` for automatic startup at boot on Linux or at login on macOS |
-| `tellrun stop`                    | Stop the background service, keeping its definition and automatic startup settings                                                              |
-| `tellrun restart`                 | Restart with the current configuration or installed version and update the service's Node.js and CLI paths                                      |
-| `tellrun status`                  | Show service status, automatic startup status, and configuration and data paths                                                                 |
-| `tellrun logs [-f]`               | Show the latest 100 background log entries; add `-f` or `--follow` to follow new entries, and exit the viewer with `Ctrl+C`                     |
-| `tellrun uninstall`               | Remove the service and, for a global installation, the current npm package; keep user data                                                      |
-| `tellrun -h`, `tellrun --help`    | Show general help                                                                                                                               |
-| `tellrun help [command]`          | Show general or subcommand help; also accepts `tellrun <command> -h` or `tellrun <command> --help`, for example `tellrun logs --help`           |
-| `tellrun -V`, `tellrun --version` | Show the current CLI version; the short option is uppercase `-V`                                                                                |
+| Command                           | Purpose                                                                                                                                             |
+| --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tellrun setup`                   | Configure Tellrun in an interactive terminal. On Linux and macOS, choose to start the service, enable automatic startup, or save the configuration. |
+| `tellrun run`                     | Run in the foreground for diagnostics or under an external process manager. Press `Ctrl+C` to stop.                                                 |
+| `tellrun start [--enable]`        | Create or update the current user’s service definition and start the service. Add `--enable` for startup at boot on Linux or at login on macOS.     |
+| `tellrun stop`                    | Stop the background service, keeping its definition and automatic startup settings.                                                                 |
+| `tellrun restart`                 | Restart with the current configuration or installed version and refresh the service’s Node.js and CLI paths.                                        |
+| `tellrun status`                  | Show service status, automatic startup status, and config and data paths.                                                                           |
+| `tellrun logs [-f]`               | Show the latest 100 service log entries. Use `-f` or `--follow` to follow new entries and `Ctrl+C` to exit.                                         |
+| `tellrun uninstall`               | Remove the service and, for a global installation, the current npm package. User data is retained.                                                  |
+| `tellrun -h`, `tellrun --help`    | Show general help.                                                                                                                                  |
+| `tellrun help [command]`          | Show general or command-specific help. You can also use `tellrun <command> -h` or `tellrun <command> --help`, e.g. `tellrun logs --help`.           |
+| `tellrun -V`, `tellrun --version` | Show the CLI version. The short flag is uppercase `-V`.                                                                                             |
 
 ### Upgrade
 
-```sh
-tellrun stop
-npm install -g tellrun@latest
-tellrun restart
-```
-
-Configuration and state live in `~/.tellrun/` and are preserved when upgrading the global package. After upgrading Node.js or Tellrun, `restart` updates the Node and CLI paths used by the service.
-
-### Uninstall
-
-```sh
-tellrun uninstall
-```
-
-Stops and removes the current user's background service, then uninstalls the global npm package from its installation prefix. Configuration, state, attachments, and application logs remain in `~/.tellrun/`; the command reminds you to delete that directory yourself if no longer needed. Linux user linger settings stay unchanged.
-
+For a script installation, rerun the one-line installer above or send `/update` in a private chat. For a global npm installation running as a background service, run these commands in the same npm environment you used to install Tellrun.
 ## Configuration and data
 
-Run `tellrun setup` to create or update your configuration. For Telegram, leave the Bot Token blank to keep the existing value.
+Run `tellrun setup` to create or update your configuration. For Telegram, leave the bot token blank to keep the saved value.
 
-| Path                         | Contents                                                                                                                 |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `~/.tellrun/config.json`     | Enabled platforms, bot credentials, authorized user IDs, configured agent paths, and optional Telegram proxy                                                |
-| `~/.tellrun/state.json`      | Conversation, active task, latest result, schedules and pending triggers, interactions, replies, and deduplication state |
-| `~/.tellrun/attachments/`    | Uploaded images and files, stored under unique IDs to prevent filename collisions                                        |
-| `~/.tellrun/tellrun.service` | Linux background service definition                                                                                      |
-| `~/.tellrun/tellrun.plist`   | macOS background service definition                                                                                      |
-| `~/.tellrun/tellrun.log`     | macOS service diagnostics; view with `tellrun logs`                                                                      |
+| Path                         | Contents                                                                                                                         |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `~/.tellrun/config.json`     | Enabled platforms, bot credentials, authorized user IDs, agent paths, and the optional Telegram proxy.                           |
+| `~/.tellrun/state.json`      | Selected sessions, active tasks, recent results, schedules and pending triggers, interactions, replies, and deduplication state. |
+| `~/.tellrun/attachments/`    | Uploaded images and files, stored under unique IDs to prevent filename collisions.                                               |
+| `~/.tellrun/tellrun.service` | Linux background service definition.                                                                                             |
+| `~/.tellrun/tellrun.plist`   | macOS background service definition.                                                                                             |
+| `~/.tellrun/tellrun.log`     | macOS service diagnostics, available through `tellrun logs`.                                                                     |
 
 ### Configuration parameters
 
-Parameters in `~/.tellrun/config.json`:
+The following settings live in `~/.tellrun/config.json`.
 
-| Parameter           | Type                               | Requirement / default behavior                             | Description                                                                                                                                                              |
-| ------------------- | ---------------------------------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `enabledIms` | Array of plugin IDs | Required unless `TELLRUN_IMS` is set | Select at least one plugin. Use `["telegram", "feishu"]` to run both. The environment setting `TELLRUN_IMS=telegram,feishu` takes precedence. |
-| `im.feishu.appId` | String | Required for Feishu | App ID from QR setup. Override with `FEISHU_APP_ID`. |
-| `im.feishu.appSecret` | String | Required for Feishu | App Secret from QR setup. Override with `FEISHU_APP_SECRET`. |
-| `im.feishu.ownerOpenId` | String | Required for Feishu | Open ID of the authorized user for this app. Override with `FEISHU_OWNER_OPEN_ID`. |
-| `im.feishu.domain` | `"feishu"` \| `"lark"` | Defaults to `"feishu"` | Use `"lark"` for an international Lark tenant. Override with `FEISHU_DOMAIN`. |
-| `im.telegram.token`    | String                             | Required for Telegram                                      | Bot token from BotFather. Override with `TELEGRAM_BOT_TOKEN`.                                                                                                                                       |
-| `im.telegram.ownerId`  | Positive integer or numeric string | Required for Telegram                                      | Your numeric Telegram user ID. Override with `TELEGRAM_OWNER_ID`.                                                               |
-| `im.telegram.proxyUrl` | String                             | Optional; inherits environment proxy settings when omitted | Supports HTTP or HTTPS proxy URLs. Set to `""` to connect directly. Override with `TELEGRAM_PROXY_URL`.                                                                                            |
-| `updateProxyUrl` | String | Optional | Proxy URL for Tellrun update checks. Override with `TELLRUN_UPDATE_PROXY_URL`. |
-| `defaultAgent`      | `"codex"` \| `"agy"`               | Optional; defaults to the first configured agent           | Default active coding agent. Can be overridden with `TELLRUN_AGENT`.                                                                                                     |
-| `agents.codex.path` | String                             | Optional (at least one agent required)                     | Codex CLI command or executable path. Can be overridden with `CODEX_PATH`.                                                                                               |
-| `agents.agy.path`   | String                             | Optional (at least one agent required)                     | Antigravity CLI (`agy`) command or executable path. Can be overridden with `AGY_PATH`. Both `codex` and `agy` can be configured together and switched live via `/agent`. |
+| Parameter               | Type                               | Requirement or default                                       | Description                                                                                                                                       |
+| ----------------------- | ---------------------------------- | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `enabledIms`            | Array of plugin IDs                | Required unless `TELLRUN_IMS` is set                         | Select at least one plugin. `["telegram", "feishu"]` enables both. `TELLRUN_IMS=telegram,feishu` takes precedence.                                |
+| `im.feishu.appId`       | String                             | Required for Feishu                                          | App ID from QR setup. Override with `FEISHU_APP_ID`.                                                                                              |
+| `im.feishu.appSecret`   | String                             | Required for Feishu                                          | App Secret from QR setup. Override with `FEISHU_APP_SECRET`.                                                                                      |
+| `im.feishu.ownerOpenId` | String                             | Required for Feishu                                          | Authorized user’s Open ID for this app. Override with `FEISHU_OWNER_OPEN_ID`.                                                                     |
+| `im.feishu.domain`      | `"feishu"` \| `"lark"`             | Defaults to `"feishu"`                                       | Use `"lark"` for an international Lark tenant. Override with `FEISHU_DOMAIN`.                                                                     |
+| `im.telegram.token`     | String                             | Required for Telegram                                        | Bot token from BotFather. Override with `TELEGRAM_BOT_TOKEN`.                                                                                     |
+| `im.telegram.ownerId`   | Positive integer or numeric string | Required for Telegram                                        | Your numeric Telegram user ID. Override with `TELEGRAM_OWNER_ID`.                                                                                 |
+| `im.telegram.proxyUrl`  | String                             | Optional, inherits the environment proxy when omitted        | HTTP or HTTPS proxy URL. Use `""` for a direct connection. Override with `TELEGRAM_PROXY_URL`.                                                    |
+| `updateProxyUrl`        | String                             | Optional                                                     | Proxy for Tellrun update checks. Override with `TELLRUN_UPDATE_PROXY_URL`.                                                                        |
+| `defaultAgent`          | `"codex"` \| `"agy"`               | Optional, defaults to `codex` if configured, otherwise `agy` | Default active agent. Override with `TELLRUN_AGENT`.                                                                                              |
+| `agents.codex.path`     | String                             | Optional, at least one agent required                        | Codex CLI command or executable path. Override with `CODEX_PATH`.                                                                                 |
+| `agents.agy.path`       | String                             | Optional, at least one agent required                        | Antigravity CLI (`agy`) command or executable path. Override with `AGY_PATH`. Configure both agents to switch between them in chat with `/agent`. |
 
-If you configure a Feishu bot manually, enable the bot and grant the app `im:message.p2p_msg:readonly`, `im:message:send_as_bot`, `im:message:readonly`, and `im:resource`. Subscribe to the `im.message.receive_v1` event and the `card.action.trigger` callback using a persistent connection, then publish the app.
+For manual Feishu setup, enable the bot and grant `im:message.p2p_msg:readonly`, `im:message:send_as_bot`, `im:message:readonly`, and `im:resource`. Use a persistent connection for the `im.message.receive_v1` event and the `card.action.trigger` callback, then publish the app.
 
-Plugin credentials are stored under the plugin ID in the `im` object. Run `tellrun restart` after editing the file manually.
+Plugin credentials are stored under each plugin’s ID in the `im` object. After editing the configuration manually, use `tellrun restart` for a background service or restart the foreground process.
 
 ## FAQ
 
-### Why is the bot not replying?
-
-Check that you are using a private chat and that your configured user ID is correct. For Feishu, check that the app is available to your account and that **Events & Callbacks** uses a persistent connection for both the message event (`im.message.receive_v1`) and card actions (`card.action.trigger`). Publish any app configuration changes. For Telegram, check network and proxy connectivity. Inspect `tellrun logs` for errors, or the terminal output if running in the foreground.
-
-### Will tasks run again after a restart?
-
-Tasks that have not been dispatched are retained. Tasks with uncertain execution status are not automatically rerun. Check `/status`, `/last`, and the local session before sending a new message. Tellrun checks that the Codex session is idle before starting a new turn.
+- **Bot silent?** Verify that you’re in a private chat with the authorized account. Check `tellrun logs -f` for a background service or the terminal output for a foreground process. For Feishu, check that the app is available to your account. For Telegram, check the network and proxy.
+- **Restarted during a task?** Queued tasks are retained. Check `/status` and `/last` before retrying a task whose execution is uncertain.
 
 ## Local development
 
+Development uses the same `~/.tellrun/` as a global install. Stop any running Tellrun instance and run these commands from a checkout. When setup asks how to start the service, choose **Save only**.
+
 ```sh
-git clone https://github.com/chaoyue1998/tellrun.git
-cd tellrun
 npm ci
 npm run build
 node dist/cli.js setup
 npm run dev
 ```
 
-Choose to save configuration without starting a background service in the setup wizard, then start the development process. Development and global installations share `~/.tellrun/`, so stop any existing instance first. You can also create a `.env` file using the repository's [.env.example](https://github.com/chaoyue1998/tellrun/blob/main/.env.example) for development configuration.
-
-| Command         | Purpose                                          |
-| --------------- | ------------------------------------------------ |
-| `npm run dev`   | Watch source files and restart automatically     |
-| `npm run check` | Run formatting, static analysis, and type checks |
-| `npm run build` | Compile to `dist/`                               |
-| `npm start`     | Run the compiled application                     |
-
-When asking an agent to modify Tellrun itself, run `npm run build` followed by `npm start` so source changes do not trigger a restart during the task.
-
-### Add a bundled IM plugin
-
-1. Create `src/im/plugins/<id>/` using a unique, stable ID. Configuration and saved chats use this ID. In `index.ts`, export the plugin with `defineImPlugin` and declare its capabilities and secret fields. Put the configuration schema, environment variable mappings, and setup prompts in `config.ts`. See the [plugin contract](src/im/plugin.ts) and the [Feishu implementation](src/im/plugins/feishu/).
-2. Have `createConnection` load `connection.ts`. Its `initialize` method returns the plugin, bot account, and authorized user IDs. Use `start` to receive authorized events and pass them to `handleMessage`. Implement `deliver(reply)` to send or edit a message in `reply.chatId` and return the platform message ID. The runtime manages each plugin’s queues, delivery receipts and retries. Implement `classifyDeliveryError` for known SDK errors and supply the platform’s retry delay when available. Put file handling in `attachments.ts` and expose the inbound loader as `prepareAttachments`. In `stop`, cancel pending work immediately and return a promise if releasing resources takes time. Tellrun waits for cleanup before exiting.
-3. Reconnect inside the plugin after temporary network failures. Use `reportStatus` to report reconnection and recovery. If the platform permanently rejects the connection, report a stopped state with a brief, credential-free reason and let `start` resolve so other plugins can stay online. A rejection from `start` stops the service, for example when shared state can no longer be saved reliably.
-4. Import the plugin from its `index.js` entry in `src/im/registry.ts` and add it to the built-in list. Run `npm run check` and `npm test`. The registered plugin ships in the npm package. See the [registry](src/im/registry.ts) and [plugin tests](test/im-plugins.test.ts).
+Check changes with `npm run check` and `npm test`. To add a chat platform, implement the plugin interface and register it in `src/im/registry.ts`. [Plugin interface](src/im/plugin.ts) · [Feishu example](src/im/plugins/feishu/)
 
 ## License
 

@@ -26,44 +26,47 @@ export function feishuEnv(env: NodeJS.ProcessEnv): Record<string, string> {
 }
 
 export async function configureFeishu(value?: unknown): Promise<FeishuConfig> {
-  const current = feishuSchema.safeParse(value).data;
-  if (
-    current &&
-    requireAnswer(
-      await p.confirm({
-        message: `Keep Feishu bot ${current.appId} and its authorized owner?`,
-        initialValue: true,
-      }),
-    )
-  )
-    return current;
+  const credentials = feishuSchema.omit({ ownerOpenId: true }).strip().safeParse(value).data;
+  const action = requireAnswer(
+    await p.select<"create" | "existing">({
+      message: "Feishu bot setup",
+      initialValue: credentials ? "existing" : "create",
+      options: [
+        { value: "create", label: "Create a new bot" },
+        { value: "existing", label: "Select an existing bot" },
+      ],
+    }),
+  );
+  const create = action === "create";
 
-  if (!current) {
-    const credentials = feishuSchema.omit({ ownerOpenId: true }).strip().safeParse(value).data;
+  if (!create && credentials) {
+    const current = feishuSchema.safeParse(value).data;
     if (
-      credentials &&
       requireAnswer(
         await p.confirm({
-          message: `Keep Feishu bot ${credentials.appId} and enter its authorized owner?`,
+          message: current
+            ? `Keep Feishu bot ${current.appId} and its authorized owner?`
+            : `Keep Feishu bot ${credentials.appId} and enter its authorized owner?`,
           initialValue: true,
         }),
       )
     ) {
-      return {
-        ...credentials,
-        ownerOpenId: await askForOwner("Enter your open_id for this app (ou_...)."),
-      };
+      return (
+        current ?? {
+          ...credentials,
+          ownerOpenId: await askForOwner("Enter your open_id for this app (ou_...)."),
+        }
+      );
     }
   }
 
   const { registerApp } = await import("@larksuiteoapi/node-sdk");
   const { default: qr } = await import("qrcode-terminal");
-  p.log.info("Creating a Feishu bot registration link...");
+  p.log.info("Requesting a Feishu authorization link...");
   let detectedDomain: FeishuConfig["domain"] = "feishu";
   const result = await registerApp({
     source: "tellrun",
-    createOnly: true,
-    appPreset: { name: "Tellrun" },
+    ...(create ? { createOnly: true, appPreset: { name: "Tellrun" } } : {}),
     addons: {
       preset: false,
       scopes: {
@@ -78,8 +81,9 @@ export async function configureFeishu(value?: unknown): Promise<FeishuConfig> {
       callbacks: { items: ["card.action.trigger"] },
     },
     onQRCodeReady({ url, expireIn }) {
+      const scanAction = create ? "confirm the new bot" : "select and authorize your existing bot";
       p.log.info(
-        `Scan with Feishu or Lark and confirm within ${Math.ceil(expireIn / 60)} minutes.`,
+        `Scan with Feishu or Lark and ${scanAction} within ${Math.ceil(expireIn / 60)} minutes.`,
       );
       qr.generate(url, { small: true });
       console.log(`Or open this link: ${url}`);
