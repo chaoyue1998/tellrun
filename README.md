@@ -140,11 +140,31 @@ The following settings live in `~/.tellrun/config.json`.
 | `agents.codex.path`     | String                             | Optional, at least one agent required                        | Codex CLI command or executable path. Override with `CODEX_PATH`.                                                                                 |
 | `agents.agy.path`       | String                             | Optional, at least one agent required                        | Antigravity CLI (`agy`) command or executable path. Override with `AGY_PATH`. Configure both agents to switch between them in chat with `/agent`. |
 
-`tellrun setup` subscribes the selected Feishu or Lark app to menu clicks and sets its custom bot menu to **Sessions**, **Tasks**, and **Settings**. After setup reports success, open the Developer Console link it prints and publish an app version under **Version Management & Release**. The menu appears in the bot's direct chat once that version takes effect. [Bot menu guide](https://open.larksuite.com/document/uAjLw4CM/ukTMukTMukTM/bot-v3/bot-customized-menu)
+### Feishu Developer Console setup
 
-For manual setup, enable the bot and grant `im:message.p2p_msg:readonly`, `im:message:send_as_bot`, `im:message:readonly`, `im:resource`, and `im:chat:read`. Use a persistent connection for the `im.message.receive_v1` and `application.bot.menu_v6` events and the `card.action.trigger` callback. Grant `application:application:patch` and publish the permission change, then select the existing bot in `tellrun setup` to write its menu.
+Run `tellrun setup`, scan the QR code, and confirm in Feishu or Lark. The platform configures permissions and event subscriptions and submits the app for release.
 
-Plugin credentials are stored under each plugin’s ID in the `im` object. After editing the configuration manually, use `tellrun restart` for a background service or restart the foreground process.
+For manual setup, enable the bot. In the Developer Console, open **Permissions & Scopes → Batch Import/Export Permissions → Import** and paste this JSON.
+
+```json
+{
+  "scopes": {
+    "tenant": [
+      "im:message.p2p_msg:readonly",
+      "im:message:send_as_bot",
+      "im:message:readonly",
+      "im:resource",
+      "im:chat:read",
+      "application:application:patch"
+    ],
+    "user": []
+  }
+}
+```
+
+Under **Events & Callbacks**, use a persistent connection for the `im.message.receive_v1` and `application.bot.menu_v6` events and the `card.action.trigger` callback.
+
+Publish the app and wait for the changes to take effect. Then run `tellrun setup` and select the existing bot to configure its menu.
 
 ## FAQ
 

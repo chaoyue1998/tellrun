@@ -52,11 +52,11 @@ export async function configureFeishu(value?: unknown): Promise<FeishuConfig> {
   try {
     await configureFeishuMenu(client);
     p.log.info(
-      `Bot menu configured. Publish the app version to show it in chat: ${appUrl}/version`,
+      `Bot menu configured. If it is missing from your chat, check for unpublished menu changes at ${appUrl}/version`,
     );
   } catch {
     p.log.warn(
-      `Bot menu setup is incomplete. Check connectivity, grant application:application:patch, and publish any pending permission changes at ${appUrl}. Then rerun tellrun setup with this bot.`,
+      `Bot menu setup is incomplete. If the app is pending review, wait for approval. Check connectivity and verify that application:application:patch is active at ${appUrl}. Then rerun tellrun setup with this bot.`,
     );
   }
   return config;

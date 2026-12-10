@@ -140,11 +140,31 @@ Linux 和 macOS 支持后台服务，其他平台用 `tellrun run` 前台运行�
 | `agents.codex.path`     | 字符串                 | 可选（至少配置一个 Agent）                 | Codex CLI 命令名或可执行文件路径，可通过 `CODEX_PATH` 覆盖。                                                             |
 | `agents.agy.path`       | 字符串                 | 可选（至少配置一个 Agent）                 | Antigravity CLI (`agy`) 命令名或可执行文件路径，可通过 `AGY_PATH` 覆盖。可同时配置两者并在私聊内通过 `/agent` 实时切换。 |
 
-`tellrun setup` 会为选中的飞书应用订阅菜单点击事件，并将机器人的自定义菜单设置为「会话」「任务」「设置」。向导提示配置成功后，打开它给出的飞书开发者后台链接，在「版本管理与发布」中发布应用版本。版本生效后，在机器人私聊中即可看到菜单。[飞书机器人菜单指南](https://open.feishu.cn/document/client-docs/bot-v3/bot-customized-menu?lang=zh-CN)
+### 飞书后台配置
 
-手动配置飞书凭据时，启用机器人能力，授予应用 `im:message.p2p_msg:readonly`、`im:message:send_as_bot`、`im:message:readonly`、`im:resource`、`im:chat:read` 权限，并以长连接方式订阅 `im.message.receive_v1`、`application.bot.menu_v6` 事件和 `card.action.trigger` 回调。为应用开通 `application:application:patch` 权限并发布权限变更后，可运行 `tellrun setup`，选择已有机器人来写入菜单。
+运行 `tellrun setup` 并扫码确认后，飞书会自动配置权限和事件订阅，并提交发布申请。
 
-插件凭据保存在 `im` 对象中，以插件 ID 为键。手动修改配置后，后台服务用 `tellrun restart` 重新加载，前台运行则重启当前进程。
+如需手动配置，先启用机器人能力，再到开发者后台的「权限管理 → 批量导入/导出权限 → 导入」粘贴以下 JSON。
+
+```json
+{
+  "scopes": {
+    "tenant": [
+      "im:message.p2p_msg:readonly",
+      "im:message:send_as_bot",
+      "im:message:readonly",
+      "im:resource",
+      "im:chat:read",
+      "application:application:patch"
+    ],
+    "user": []
+  }
+}
+```
+
+在「事件与回调」中，通过长连接订阅 `im.message.receive_v1` 和 `application.bot.menu_v6` 事件，以及 `card.action.trigger` 回调。
+
+发布应用并等待配置生效后，运行 `tellrun setup`，选择已有机器人以配置菜单。
 
 ## 常见问题
 
