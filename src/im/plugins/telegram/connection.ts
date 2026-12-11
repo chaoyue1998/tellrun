@@ -23,6 +23,7 @@ const connectionMethods = new Set([
 const transientMethods = new Set(["sendChatAction", "answerCallbackQuery"]);
 const uploadMethods = new Set(["sendPhoto", "sendDocument"]);
 const maxConnectionRetryDelayMs = 30_000;
+const stablePollingResetMs = 60_000;
 const defaultPollingConflictRetryDelaysMs = [3_000, 6_000, 12_000] as const;
 
 function telegramConflictType(error: GrammyError): "webhook" | "polling" {
@@ -223,17 +224,25 @@ export function createTelegramConnection(
   const pollingConflictRetryDelaysMs =
     options?.pollingConflictRetryDelaysMs ?? defaultPollingConflictRetryDelaysMs;
 
+  let conflictAttempts = 0;
+  let stablePollingSince: number | undefined;
+
   async function retryConnection<T>(
     request: () => Promise<T>,
     { retryPollingConflict = false }: { retryPollingConflict?: boolean } = {},
-  ) {
+  ): Promise<T | undefined> {
     let delay = 1_000;
-    let conflictAttempts = 0;
     let retrying = false;
+    let webhookSetupPending = false;
     while (!polling.signal.aborted) {
       try {
         const result = await request();
         if (polling.signal.aborted) return;
+        if (retryPollingConflict && conflictAttempts > 0) {
+          const now = performance.now();
+          stablePollingSince ??= now;
+          if (now - stablePollingSince >= stablePollingResetMs) conflictAttempts = 0;
+        }
         if (retrying) {
           logger.info("Telegram connection restored");
           reportStatus("online");
@@ -241,58 +250,59 @@ export function createTelegramConnection(
         return result;
       } catch (error) {
         if (polling.signal.aborted) return;
-        const isPollingConflict =
-          retryPollingConflict &&
-          error instanceof GrammyError &&
-          error.error_code === 409 &&
-          telegramConflictType(error) === "polling";
-        if (isPollingConflict) {
-          const retryAfterMs = pollingConflictRetryDelaysMs[conflictAttempts];
-          if (retryAfterMs === undefined) throw error;
+        if (retryPollingConflict) stablePollingSince = undefined;
+        let retryAfterMs: number;
+        if (retryPollingConflict && error instanceof GrammyError && error.error_code === 409) {
+          const conflictType = telegramConflictType(error);
+          const conflictDelay = pollingConflictRetryDelaysMs[conflictAttempts];
+          if (conflictDelay === undefined) throw error;
+          if (conflictType === "webhook") {
+            // setWebhook interrupts polling before Telegram finishes validating the URL.
+            webhookSetupPending ||= /terminated by setWebhook request/i.test(error.description);
+            if (!webhookSetupPending) {
+              const webhook = await retryConnection(() => bot.api.getWebhookInfo());
+              if (polling.signal.aborted) return;
+              if (webhook?.url) throw error;
+            }
+          }
+          retryAfterMs = conflictDelay;
           conflictAttempts += 1;
           logger.warn(
             {
               errorType: error.name,
               errorCode: error.error_code,
-              conflictType: "polling",
+              conflictType,
               attempt: conflictAttempts,
               maxAttempts: pollingConflictRetryDelaysMs.length,
               retryAfterSeconds: retryAfterMs / 1_000,
             },
             "Telegram polling conflict; retrying",
           );
-          reportStatus("reconnecting");
-          retrying = true;
-          try {
-            await setTimeout(retryAfterMs, undefined, { signal: polling.signal });
-          } catch (sleepError) {
-            if (!polling.signal.aborted) throw sleepError;
-          }
-          continue;
-        }
-        if (
-          !(
-            error instanceof HttpError ||
-            (error instanceof GrammyError &&
-              (error.error_code === 429 || (error.error_code >= 500 && error.error_code < 600)))
-          )
-        )
+        } else if (
+          error instanceof HttpError ||
+          (error instanceof GrammyError &&
+            (error.error_code === 429 || (error.error_code >= 500 && error.error_code < 600)))
+        ) {
+          retryAfterMs = Math.max(
+            delay,
+            error instanceof GrammyError ? (error.parameters.retry_after ?? 0) * 1_000 : 0,
+          );
+          delay = Math.min(delay * 2, maxConnectionRetryDelayMs);
+          const cause = error instanceof HttpError ? error.error : error;
+          logger.warn(
+            {
+              errorType: error.name,
+              causeType:
+                error instanceof HttpError && cause instanceof Error ? cause.name : undefined,
+              errorCode: errorCodeOf(cause),
+              retryAfterSeconds: retryAfterMs / 1_000,
+            },
+            "Telegram connection failed; retrying",
+          );
+        } else {
           throw error;
-        const retryAfterMs = Math.max(
-          delay,
-          error instanceof GrammyError ? (error.parameters.retry_after ?? 0) * 1_000 : 0,
-        );
-        const cause = error instanceof HttpError ? error.error : error;
-        logger.warn(
-          {
-            errorType: error.name,
-            causeType:
-              error instanceof HttpError && cause instanceof Error ? cause.name : undefined,
-            errorCode: errorCodeOf(cause),
-            retryAfterSeconds: retryAfterMs / 1_000,
-          },
-          "Telegram connection failed; retrying",
-        );
+        }
+
         reportStatus("reconnecting");
         retrying = true;
         try {
@@ -300,7 +310,6 @@ export function createTelegramConnection(
         } catch (sleepError) {
           if (!polling.signal.aborted) throw sleepError;
         }
-        delay = Math.min(delay * 2, maxConnectionRetryDelayMs);
       }
     }
   }
@@ -324,7 +333,7 @@ export function createTelegramConnection(
         conflictType,
       },
       conflictType === "webhook"
-        ? "Telegram webhook conflict. Remove the webhook before using long polling."
+        ? "Telegram webhook conflict. Check the webhook configuration before using long polling."
         : conflictType === "polling"
           ? "Telegram polling conflict. Check other instances or webhook."
           : cause instanceof GrammyError && cause.error_code === 401
