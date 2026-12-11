@@ -23,10 +23,31 @@ const connectionMethods = new Set([
 const transientMethods = new Set(["sendChatAction", "answerCallbackQuery"]);
 const uploadMethods = new Set(["sendPhoto", "sendDocument"]);
 const maxConnectionRetryDelayMs = 30_000;
+const defaultPollingConflictRetryDelaysMs = [3_000, 6_000, 12_000] as const;
+
+function telegramConflictType(error: GrammyError): "webhook" | "polling" {
+  return /webhook/i.test(error.description) ? "webhook" : "polling";
+}
+
+function errorCodeOf(error: unknown): string | number | undefined {
+  if (error instanceof GrammyError) return error.error_code;
+  if (error instanceof Error) {
+    if ("code" in error && typeof error.code === "string") return error.code;
+    if (
+      "cause" in error &&
+      error.cause instanceof Error &&
+      "code" in error.cause &&
+      typeof error.cause.code === "string"
+    )
+      return error.cause.code;
+  }
+  return undefined;
+}
 
 export function createTelegramConnection(
   config: TelegramConfig,
   { handleMessage, state, logger, capabilities, reportStatus }: ImContext,
+  options?: { pollingConflictRetryDelaysMs?: readonly number[] },
 ) {
   const agent = new Agent({
     keepAlive: true,
@@ -199,8 +220,15 @@ export function createTelegramConnection(
     });
   });
 
-  async function retryConnection<T>(request: () => Promise<T>) {
+  const pollingConflictRetryDelaysMs =
+    options?.pollingConflictRetryDelaysMs ?? defaultPollingConflictRetryDelaysMs;
+
+  async function retryConnection<T>(
+    request: () => Promise<T>,
+    { retryPollingConflict = false }: { retryPollingConflict?: boolean } = {},
+  ) {
     let delay = 1_000;
+    let conflictAttempts = 0;
     let retrying = false;
     while (!polling.signal.aborted) {
       try {
@@ -213,6 +241,35 @@ export function createTelegramConnection(
         return result;
       } catch (error) {
         if (polling.signal.aborted) return;
+        const isPollingConflict =
+          retryPollingConflict &&
+          error instanceof GrammyError &&
+          error.error_code === 409 &&
+          telegramConflictType(error) === "polling";
+        if (isPollingConflict) {
+          const retryAfterMs = pollingConflictRetryDelaysMs[conflictAttempts];
+          if (retryAfterMs === undefined) throw error;
+          conflictAttempts += 1;
+          logger.warn(
+            {
+              errorType: error.name,
+              errorCode: error.error_code,
+              conflictType: "polling",
+              attempt: conflictAttempts,
+              maxAttempts: pollingConflictRetryDelaysMs.length,
+              retryAfterSeconds: retryAfterMs / 1_000,
+            },
+            "Telegram polling conflict; retrying",
+          );
+          reportStatus("reconnecting");
+          retrying = true;
+          try {
+            await setTimeout(retryAfterMs, undefined, { signal: polling.signal });
+          } catch (sleepError) {
+            if (!polling.signal.aborted) throw sleepError;
+          }
+          continue;
+        }
         if (
           !(
             error instanceof HttpError ||
@@ -225,10 +282,13 @@ export function createTelegramConnection(
           delay,
           error instanceof GrammyError ? (error.parameters.retry_after ?? 0) * 1_000 : 0,
         );
+        const cause = error instanceof HttpError ? error.error : error;
         logger.warn(
           {
             errorType: error.name,
-            errorCode: error instanceof GrammyError ? error.error_code : undefined,
+            causeType:
+              error instanceof HttpError && cause instanceof Error ? cause.name : undefined,
+            errorCode: errorCodeOf(cause),
             retryAfterSeconds: retryAfterMs / 1_000,
           },
           "Telegram connection failed; retrying",
@@ -237,8 +297,8 @@ export function createTelegramConnection(
         retrying = true;
         try {
           await setTimeout(retryAfterMs, undefined, { signal: polling.signal });
-        } catch (error) {
-          if (!polling.signal.aborted) throw error;
+        } catch (sleepError) {
+          if (!polling.signal.aborted) throw sleepError;
         }
         delay = Math.min(delay * 2, maxConnectionRetryDelayMs);
       }
@@ -248,29 +308,31 @@ export function createTelegramConnection(
   function logFailure(error: unknown) {
     let cause = error instanceof BotError ? error.error : error;
     if (cause instanceof HttpError) cause = cause.error;
+    const conflictType =
+      cause instanceof GrammyError && cause.error_code === 409
+        ? telegramConflictType(cause)
+        : undefined;
     if (cause instanceof GrammyError && cause.error_code === 401)
       reportStatus("stopped", "authentication rejected");
-    if (cause instanceof GrammyError && cause.error_code === 409)
-      reportStatus("stopped", "polling conflict");
+    if (conflictType)
+      reportStatus("stopped", conflictType === "webhook" ? "webhook conflict" : "polling conflict");
     logger.error(
       {
         updateId: error instanceof BotError ? error.ctx.update.update_id : undefined,
         errorType: cause instanceof Error ? cause.name : "UnknownError",
-        errorCode:
-          cause instanceof GrammyError
-            ? cause.error_code
-            : cause instanceof Error && "code" in cause && typeof cause.code === "string"
-              ? cause.code
-              : undefined,
+        errorCode: errorCodeOf(cause),
+        conflictType,
       },
-      cause instanceof GrammyError && cause.error_code === 409
-        ? "Telegram polling conflict. Check other instances or webhook."
-        : cause instanceof GrammyError && cause.error_code === 401
-          ? "Telegram authentication failed. Check bot token."
-          : error instanceof HttpError ||
-              (error instanceof BotError && error.error instanceof HttpError)
-            ? "Telegram connection failed. Check your network or set im.telegram.proxyUrl in ~/.tellrun/config.json."
-            : "Telegram or storage error. Stopping service.",
+      conflictType === "webhook"
+        ? "Telegram webhook conflict. Remove the webhook before using long polling."
+        : conflictType === "polling"
+          ? "Telegram polling conflict. Check other instances or webhook."
+          : cause instanceof GrammyError && cause.error_code === 401
+            ? "Telegram authentication failed. Check bot token."
+            : error instanceof HttpError ||
+                (error instanceof BotError && error.error instanceof HttpError)
+              ? "Telegram connection failed. Check your network or set im.telegram.proxyUrl in ~/.tellrun/config.json."
+              : "Telegram or storage error. Stopping service.",
     );
   }
 
@@ -516,12 +578,14 @@ export function createTelegramConnection(
           (async () => {
             let offset = 0;
             while (!polling.signal.aborted) {
-              const updates = await retryConnection(() =>
-                bot.api.getUpdates({
-                  offset,
-                  timeout: 30,
-                  allowed_updates: ["message", "callback_query"],
-                }),
+              const updates = await retryConnection(
+                () =>
+                  bot.api.getUpdates({
+                    offset,
+                    timeout: 30,
+                    allowed_updates: ["message", "callback_query"],
+                  }),
+                { retryPollingConflict: true },
               );
               if (!updates || polling.signal.aborted) return;
               state.confirmUpdates(
