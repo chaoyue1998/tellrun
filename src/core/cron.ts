@@ -226,7 +226,7 @@ export function createCrons(context: {
         const task = context.createTask(channel, cron, scheduledAt);
         context.enqueueReply(
           channel.id,
-          `Cron #${cron.id} queued task #${task.id}.\nScheduled: ${formatTime(scheduledAt, cron.timezone)} (${cron.timezone})\nDirectory: ${cron.cwd}\nTask: ${truncateText(cron.prompt, 50)}`,
+          `Cron #${cron.id} queued task #${task.id}.\nScheduled: ${formatTime(scheduledAt, cron.timezone)} (${cron.timezone})\nDirectory: ${cron.cwd}\nTask: ${truncateText(cron.prompt, 100)}`,
         );
       });
     },
