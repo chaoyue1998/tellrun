@@ -69,6 +69,7 @@ Each agent stores its own sessions. Creating or switching sessions preserves you
 - **Create a session** with `/new [name]`, which also selects it.
 - **Wait for confirmation** after creating or switching sessions before sending a task. If you’re unsure whether a session was created, check `/list` before retrying.
 - **Control tasks** with `/interrupt` to stop the selected session’s task while other sessions continue. `/status` lists other active tasks with the session names used in `/list`. `/last` shows results for the selected session.
+- Ask Codex to send an image or exported file to receive it in the originating chat. Tellrun retries rate-limited uploads in the background. Use `/last` to check delivery.
 - **Follow concurrent tasks** through their separate progress messages, which update in turn. Results and approvals identify the task and session. Telegram attachments carry the same label. Feishu sends attachments as separate messages in the originating chat. Running tasks keep their directory, model, permissions, and output destination when you switch sessions.
 
 ### Scheduled tasks

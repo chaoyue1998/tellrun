@@ -98,6 +98,7 @@ export function createRelayService(options: {
     taskAgent: Agent,
     preparing: AbortController,
     prepareAttachments: AttachmentLoader,
+    platform: string,
   ) {
     try {
       if (realpathSync(task.cwd) !== task.cwd || !statSync(task.cwd).isDirectory())
@@ -148,6 +149,17 @@ export function createRelayService(options: {
         taskId: task.id,
         cwd: task.cwd,
         prompt: task.prompt,
+        ...(options.state.capabilitiesFor(platform).attachments !== "none"
+          ? {
+              fileDelivery: {
+                receipt: options.state.fileDeliverySummary(
+                  task.channelId,
+                  task.agent,
+                  task.sessionId,
+                ),
+              },
+            }
+          : {}),
         attachments,
         sessionId: task.sessionId,
         runId: task.runId,
@@ -613,13 +625,19 @@ export function createRelayService(options: {
                   true,
                 );
                 for (const last of results.toReversed()) {
+                  const files = options.state.fileDeliverySummary(
+                    snapshot.id,
+                    snapshot.agent,
+                    session.id,
+                    last.id,
+                  );
                   const status =
                     last.status === "completed"
                       ? ""
                       : `\n**Status:** ${taskStatusLabels[last.status]}`;
                   options.state.reply(
                     snapshot.id,
-                    `${heading}${status}\n\n**Question:**\n${last.prompt || "(No task description)"}\n\n**Reply:**\n${last.text}`,
+                    `${heading}${status}\n\n**Question:**\n${last.prompt || "(No task description)"}\n\n**Reply:**\n${[last.text, files].filter(Boolean).join("\n\n")}`,
                     { markdown: true },
                   );
                 }
@@ -712,7 +730,7 @@ export function createRelayService(options: {
               continue;
             }
             const preparation = new AbortController();
-            const promise = executeTask(task, taskAgent, preparation, loader)
+            const promise = executeTask(task, taskAgent, preparation, loader, source.platform)
               .catch((error: unknown) => {
                 failure ??= { error };
               })

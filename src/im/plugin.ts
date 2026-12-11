@@ -43,7 +43,7 @@ export interface ImReply {
 
 export type ImDeliveryFailure = (
   | { kind: "retry"; retryAfterSeconds?: number; rateLimited?: boolean }
-  | { kind: "permanent"; attachmentError?: string }
+  | { kind: "permanent" | "unconfirmed"; attachmentError?: string }
   | { kind: "disconnected" }
 ) & { code: string | number };
 
@@ -54,7 +54,7 @@ export interface ImConnection {
   prepareAttachments: AttachmentLoader;
   deliver(reply: ImReply): Promise<MessageId>;
   /** Unclassified exceptions stop the service. A disconnected source keeps its pending reply. */
-  classifyDeliveryError?(error: unknown): ImDeliveryFailure | undefined;
+  classifyDeliveryError?(error: unknown, reply: ImReply): ImDeliveryFailure | undefined;
   /** Send a draft preview when the text queue has no deliverable reply. */
   preview?(source: ImSource): Promise<void>;
 }

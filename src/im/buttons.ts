@@ -124,6 +124,7 @@ export function replyButtons(reply: Reply): Button[][] {
 export function deliveryReceipt(reply: Reply, messageId: MessageId) {
   if (
     reply.messageId !== undefined &&
+    !reply.taskId &&
     !reply.modelMenuId &&
     !reply.permissionMenuId &&
     !reply.agentMenuId &&

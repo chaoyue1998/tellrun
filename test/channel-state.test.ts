@@ -117,3 +117,87 @@ test("a text-only channel can answer an approval and receive its final task resu
   assert.match(state.claimReply(channel, "text")?.text ?? "", /done[\s\S]+report\.txt/);
   assert.equal(state.claimReply(channel, "attachment"), undefined);
 });
+
+for (const channel of channels) {
+  test(`${channel.platform} silently delivers a file and preserves its actual receipt`, () => {
+    const load = persistentState(() => {
+      const plugin = imPlugins.get(channel.platform);
+      assert.ok(plugin);
+      return plugin.capabilities;
+    });
+    let state = load();
+    const file = { name: "avatar.png", path: "/tmp/avatar.png", kind: "file" } as const;
+    state.accept(
+      { channel, eventId: "1", content: { type: "text", text: "send the original" } },
+      (row) => {
+        state.createTask(row, "send the original");
+        return undefined;
+      },
+    );
+    const task = state.claimTask(channel, new Set());
+    assert.ok(task);
+    state.recordSession(task.id, "session");
+    state.markRunning(task.id, "turn");
+    state.finishTask(task.id, { status: "completed", text: "", attachments: [file] });
+    assert.equal(state.claimReply(channel, "text"), undefined);
+    assert.equal(state.claimReply(channel, "priority"), undefined);
+    const queued = state.claimReply(channel, "attachment");
+    assert.ok(queued);
+    state.retryReply(queued.id, 0);
+    state = load();
+    state.recoverTasks();
+    assert.match(state.fileDeliverySummary(task.channelId, "codex", "session", "turn"), /待发送/);
+    const retry = state.claimReply(channel, "attachment");
+    assert.ok(retry);
+    const msg = channel.platform === "telegram" ? 2660 : "om_file";
+    state.removeReply(retry.id, deliveryReceipt(retry, msg));
+    state = load();
+    assert.match(
+      state.fileDeliverySummary(task.channelId, "codex", "session", "turn"),
+      new RegExp(`已发送.*${msg}`),
+    );
+    assert.equal(state.fileDeliverySummary(task.channelId, "codex", "other", "turn"), "");
+    assert.equal(state.claimReply(channel, "attachment"), undefined);
+    assert.equal(state.claimReply(channel, "priority"), undefined);
+    assert.equal(state.claimReply(channel, "text"), undefined);
+  });
+}
+
+test("an interrupted upload updates the original result once and is not uploaded again", () => {
+  const channel = channels[0];
+  assert.ok(channel);
+  const load = persistentState(() => {
+    const plugin = imPlugins.get(channel.platform);
+    assert.ok(plugin);
+    return plugin.capabilities;
+  });
+  let state = load();
+  state.accept({ channel, eventId: "1", content: { type: "text", text: "export" } }, (row) => {
+    state.createTask(row, "export");
+    return undefined;
+  });
+  const task = state.claimTask(channel, new Set());
+  assert.ok(task);
+  state.recordSession(task.id, "s");
+  state.markRunning(task.id, "r");
+  state.finishTask(task.id, {
+    status: "completed",
+    text: "Your report",
+    attachments: [{ kind: "file", name: "result.txt", path: "/tmp/result.txt" }],
+  });
+  const text = state.claimReply(channel, "text");
+  assert.ok(text);
+  state.removeReply(text.id, deliveryReceipt(text, 2659));
+  assert.ok(state.claimReply(channel, "attachment"));
+  state = load();
+  state.recoverTasks();
+  state.recoverTasks();
+  assert.equal(state.claimReply(channel, "attachment"), undefined);
+  const edit = state.claimReply(channel, "priority");
+  assert.ok(edit);
+  assert.equal(edit.messageId, 2659);
+  assert.match(edit.text, /Your report[\s\S]+发送结果未确认/);
+  state.removeReply(edit.id, deliveryReceipt(edit, 2659));
+  assert.equal(state.claimReply(channel, "priority"), undefined);
+  assert.match(state.fileDeliverySummary(task.channelId, "codex", "s", "r"), /发送结果未确认/);
+});

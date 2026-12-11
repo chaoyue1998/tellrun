@@ -34,15 +34,17 @@ export async function deliverReplies(
       messageId: reply.messageId,
       attachment: reply.attachment,
       buttons: replyButtons(reply),
-      resendOnMissingEdit: reply.taskId !== undefined,
+      resendOnMissingEdit: reply.taskId !== undefined || !!reply.resendOnMissingEdit,
     };
     try {
       messageId = await connection.deliver(payload);
     } catch (error) {
-      const failure = connection.classifyDeliveryError?.(error);
+      const failure = connection.classifyDeliveryError?.(error, payload);
       if (!failure) {
         if (!signal.aborted) throw error;
-        state.retryReply(reply.id, 0);
+        if (reply.attachment)
+          state.removeReply(reply.id, undefined, "连接关闭，未取得发送回执。", true);
+        else state.retryReply(reply.id, 0);
         return;
       }
       logger.warn(
@@ -63,14 +65,17 @@ export async function deliverReplies(
           failure.retryAfterSeconds ?? Math.min(60, 2 ** Math.min(reply.attempts + 1, 6));
         state.retryReply(reply.id, seconds, failure.rateLimited);
       } else {
-        const detail = failure.attachmentError ? `\n${failure.attachmentError}` : "";
-        const notice = reply.attachment
-          ? `${reply.text ? `${reply.text}\n\n` : ""}附件发送失败：${reply.attachment.name}${detail}`
-          : undefined;
-        state.removeReply(reply.id, undefined, notice);
+        state.removeReply(
+          reply.id,
+          undefined,
+          reply.attachment ? (failure.attachmentError ?? String(failure.code)) : undefined,
+          failure.kind === "unconfirmed",
+        );
       }
       continue;
     }
-    state.removeReply(reply.id, deliveryReceipt(reply, messageId));
+    if (reply.attachment && !messageId) {
+      state.removeReply(reply.id, undefined, "平台没有返回消息 ID。", true);
+    } else state.removeReply(reply.id, deliveryReceipt(reply, messageId));
   }
 }

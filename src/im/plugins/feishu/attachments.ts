@@ -1,8 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { access, constants, stat } from "node:fs/promises";
 import type { Readable } from "node:stream";
 import type { LarkChannel, NormalizedMessage } from "@larksuite/channel";
-import { AttachmentError } from "../../../core/attachments.js";
+import { AttachmentError, readOutgoingAttachment } from "../../../core/attachments.js";
 import type { AgentAttachment, Attachment } from "../../../core/types.js";
 import { createAttachmentLoader } from "../../../storage/attachments.js";
 
@@ -50,21 +49,10 @@ export async function sendFeishuAttachment(
   chatId: string,
   attachment: AgentAttachment,
 ) {
-  const [file] = await Promise.all([
-    stat(attachment.path),
-    access(attachment.path, constants.R_OK),
-  ]).catch(() => {
-    throw new AttachmentError(
-      "Cannot read the attachment. Check that the file is still available.",
-    );
-  });
-  if (!file.isFile() || file.size === 0)
-    throw new AttachmentError("Attachment must be a nonempty file.");
-  if (file.size > maxUploadBytes)
-    throw new AttachmentError("Attachment exceeds the 30 MB Feishu upload limit.");
+  const bytes = await readOutgoingAttachment(attachment.path, maxUploadBytes);
   const media =
-    attachment.kind === "image" && file.size <= maxImageBytes
-      ? { image: { source: attachment.path } }
-      : { file: { source: attachment.path, fileName: attachment.name } };
+    attachment.kind === "image" && bytes.length <= maxImageBytes
+      ? { image: { source: bytes } }
+      : { file: { source: bytes, fileName: attachment.name } };
   return (await channel.send(chatId, media)).messageId;
 }

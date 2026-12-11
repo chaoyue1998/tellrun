@@ -112,6 +112,58 @@ export function createState(options: {
     }
   }
 
+  function findFileReceipt(reply: State["outbox"][number]) {
+    return state.channels
+      .find((channel) => channel.id === reply.channelId)
+      ?.fileReceipts.findLast((row) => row.taskId === reply.taskId && row.outboxId === reply.id);
+  }
+
+  function settleReply(
+    id: number,
+    messageId?: MessageId,
+    failureNotice?: string,
+    unconfirmed = false,
+  ) {
+    const reply = delivering.get(id) ?? state.outbox.find((row) => row.id === id);
+    if (!reply) return;
+    const channelId = reply.channelId;
+    const file = reply.attachment && findFileReceipt(reply);
+    if (file) {
+      file.status = messageId !== undefined ? "sent" : unconfirmed ? "unconfirmed" : "failed";
+      if (messageId !== undefined) file.messageId = messageId;
+      if (failureNotice) file.detail = failureNotice;
+    }
+    delivering.delete(id);
+    state.outbox = state.outbox.filter((reply) => reply.id !== id);
+    let target = reply.failureTarget;
+    if (!reply.attachment && messageId !== undefined) target = { messageId, text: reply.text };
+    if (failureNotice) {
+      const notice = reply.attachment
+        ? `${unconfirmed ? "附件发送结果未确认" : "附件发送失败"}：${reply.attachment.name}\n${failureNotice}`
+        : failureNotice;
+      const channel = state.channels.find((row) => row.id === channelId);
+      const edited = target ? `${target.text}\n\n${notice}` : "";
+      if (
+        target &&
+        channel &&
+        capabilitiesFor(channel.platform).editMessages &&
+        edited.length <= capabilitiesFor(channel.platform).markdownLimit
+      ) {
+        target = { ...target, text: edited };
+        enqueueReply(channelId, edited, {
+          messageId: target.messageId,
+          markdown: true,
+          resendOnMissingEdit: true,
+        });
+      } else enqueueReply(channelId, [reply.text, notice].filter(Boolean).join("\n\n"));
+    }
+    const next = state.outbox.find(
+      (row) => row.attachment && row.afterId === id && row.taskId === reply.taskId,
+    );
+    if (next && target) next.failureTarget = target;
+    return channelId;
+  }
+
   function replyRetryAt(source: Pick<ChannelIdentity, "platform" | "accountId">) {
     return state.channels.reduce(
       (at, channel) =>
@@ -141,6 +193,7 @@ export function createState(options: {
         | "sessionMenuId"
         | "cwdMenuId"
         | "markdown"
+        | "resendOnMissingEdit"
         | "priority"
         | "taskId"
         | "segmentId"
@@ -166,9 +219,12 @@ export function createState(options: {
       ? capabilities.markdownLimit
       : Math.min(2000, capabilities.markdownLimit);
     const parts =
-      delivery.messageId !== undefined && !task
-        ? [heading + text]
-        : splitReply(body, heading, limit, Boolean(delivery.markdown));
+      !text && attachments.length
+        ? []
+        : delivery.messageId !== undefined && !task
+          ? [heading + text]
+          : splitReply(body, heading, limit, Boolean(delivery.markdown));
+    const firstId = replyId;
     for (const [index, part] of parts.entries()) {
       state.outbox.push({
         ...(index ? { afterId: replyId } : {}),
@@ -190,9 +246,20 @@ export function createState(options: {
           : {}),
       });
     }
+    const preview = !parts.length && task ? task.previewMessages.at(-1) : undefined;
     for (const attachment of attachments) {
       state.outbox.push({
-        afterId: replyId,
+        ...(replyId === firstId && preview && task
+          ? {
+              failureTarget: {
+                messageId: preview.messageId,
+                text:
+                  heading +
+                  (drafts.get(task.id)?.find((row) => row.id === preview.segmentId)?.text ?? ""),
+              },
+            }
+          : {}),
+        ...(replyId > firstId ? { afterId: replyId } : {}),
         id: ++replyId,
         channelId,
         priority: false,
@@ -202,6 +269,16 @@ export function createState(options: {
         attempts: 0,
         retryAt: Date.now(),
       });
+      if (task)
+        channel.fileReceipts.push({
+          taskId: task.id,
+          sessionId: task.sessionId,
+          runId: task.runId,
+          agent: task.agent,
+          name: attachment.name,
+          outboxId: replyId,
+          status: "pending",
+        });
     }
   }
 
@@ -452,6 +529,35 @@ export function createState(options: {
 
   return {
     capabilitiesFor,
+    fileDeliverySummary(
+      channelId: number,
+      agent: string,
+      sessionId: string | null,
+      runId?: string,
+    ) {
+      if (!sessionId) return "";
+      const receipts =
+        state.channels
+          .find((row) => row.id === channelId)
+          ?.fileReceipts.filter(
+            (row) =>
+              row.agent === agent && row.sessionId === sessionId && (!runId || row.runId === runId),
+          ) ?? [];
+      const taskId = runId ? undefined : receipts.at(-1)?.taskId;
+      return receipts
+        .filter((row) => taskId === undefined || row.taskId === taskId)
+        .map((row) => {
+          const status = {
+            pending: "待发送",
+            sending: "发送中",
+            sent: "已发送",
+            failed: "发送失败",
+            unconfirmed: "发送结果未确认",
+          }[row.status];
+          return `Task #${row.taskId} · ${row.name} · ${status}${row.messageId ? `（消息 ${row.messageId}）` : ""}${row.detail ? ` · ${row.detail}` : ""}`;
+        })
+        .join("\n");
+    },
     channelId(identity: ChannelIdentity) {
       return state.channels.find(
         (channel) =>
@@ -507,6 +613,7 @@ export function createState(options: {
             sessionGeneration: 0,
             sessionMenu: null,
             cwdMenu: null,
+            fileReceipts: [],
             replyRetryAt: 0,
             permissionMode: null,
             permissionMenu: null,
@@ -995,6 +1102,14 @@ export function createState(options: {
     },
     closeInteraction,
     recoverTasks() {
+      for (const channel of state.channels) {
+        for (const file of channel.fileReceipts) {
+          if (file.status === "sending")
+            update(() =>
+              settleReply(file.outboxId, undefined, "服务重启，未取得附件发送回执。", true),
+            );
+        }
+      }
       for (const channel of [...state.channels]) {
         if (!availableAgents.has(channel.agent)) {
           setAgent(channel.id, defaultAgent);
@@ -1128,6 +1243,11 @@ export function createState(options: {
             if (kind !== "priority") return;
             continue;
           }
+          if (reply.attachment)
+            update(() => {
+              const file = findFileReceipt(reply);
+              if (file) file.status = "sending";
+            });
           delivering.set(reply.id, structuredClone(reply));
           return structuredClone({
             ...reply,
@@ -1161,13 +1281,10 @@ export function createState(options: {
         cwdMenuId?: string;
       },
       failureNotice?: string,
+      unconfirmed = false,
     ) {
       update(() => {
-        const channelId =
-          delivering.get(id)?.channelId ?? state.outbox.find((reply) => reply.id === id)?.channelId;
-        delivering.delete(id);
-        state.outbox = state.outbox.filter((reply) => reply.id !== id);
-        if (failureNotice && channelId !== undefined) enqueueReply(channelId, failureNotice);
+        const channelId = settleReply(id, delivery?.messageId, failureNotice, unconfirmed);
         if (
           (delivery?.permissionMenuId ||
             delivery?.modelMenuId ||
@@ -1251,6 +1368,10 @@ export function createState(options: {
             )
           : undefined;
         delivering.delete(id);
+        if (reply?.attachment) {
+          const file = findFileReceipt(reply);
+          if (file) file.status = "pending";
+        }
         if (reply)
           Object.assign(reply, {
             attempts: reply.attempts + 1,

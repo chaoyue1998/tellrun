@@ -1,8 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { access, constants, stat } from "node:fs/promises";
 import { type Agent, get } from "node:https";
 import { type Api, GrammyError, InputFile } from "grammy";
-import { AttachmentError, maxAttachmentBytes } from "../../../core/attachments.js";
+import {
+  AttachmentError,
+  maxAttachmentBytes,
+  readOutgoingAttachment,
+} from "../../../core/attachments.js";
 import type { AgentAttachment, Attachment } from "../../../core/types.js";
 import { createAttachmentLoader } from "../../../storage/attachments.js";
 
@@ -16,23 +19,15 @@ export async function sendTelegramAttachment(
   caption = "",
 ) {
   const options = { caption: [...caption].slice(0, 1024).join("") };
-  const [file] = await Promise.all([
-    stat(attachment.path),
-    access(attachment.path, constants.R_OK),
-  ]).catch(() => {
-    throw new AttachmentError("无法读取附件，请确认原文件仍存在且可读。");
-  });
-  if (!file.isFile() || file.size === 0) throw new AttachmentError("附件不是有效的非空文件。");
-  if (file.size > maxUploadBytes)
-    throw new AttachmentError("附件超过 Telegram 的 50 MB 上传上限。");
-  if (attachment.kind === "image" && file.size <= maxPhotoBytes) {
+  const bytes = await readOutgoingAttachment(attachment.path, maxUploadBytes);
+  if (attachment.kind === "image" && bytes.length <= maxPhotoBytes) {
     try {
-      return await api.sendPhoto(chatId, new InputFile(attachment.path, attachment.name), options);
+      return await api.sendPhoto(chatId, new InputFile(bytes, attachment.name), options);
     } catch (error) {
       if (!(error instanceof GrammyError && error.error_code === 400)) throw error;
     }
   }
-  return api.sendDocument(chatId, new InputFile(attachment.path, attachment.name), options);
+  return api.sendDocument(chatId, new InputFile(bytes, attachment.name), options);
 }
 
 export function telegramAttachments(message: {

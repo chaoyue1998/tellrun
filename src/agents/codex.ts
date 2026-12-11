@@ -29,6 +29,13 @@ import {
   fileChangesSchema,
   parseCodexInteraction,
 } from "./codex-interaction.js";
+import {
+  codexOutputSchema,
+  exportedFiles,
+  exportPrefix,
+  parseCodexOutput,
+  visibleCodexText,
+} from "./codex-output.js";
 import { type CodexMessage, createCodexRpc } from "./codex-rpc.js";
 import { loadAgentEnv } from "./env.js";
 
@@ -48,6 +55,7 @@ const textItemSchema = z.object({
   type: z.string(),
   text: z.string().optional(),
   review: z.string().optional(),
+  phase: z.string().nullish(),
 });
 
 const textDeltaMethods = new Set(["item/agentMessage/delta", "item/plan/delta"]);
@@ -613,6 +621,7 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
               continue;
             }
             let prompt: string | undefined;
+            let fileOnly = false;
             const output: string[] = [];
             for (const value of turn.items) {
               const item = textItemSchema
@@ -636,8 +645,14 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
                 ]
                   .filter(Boolean)
                   .join("\n\n");
-              } else if (text) output.push(text);
-              else if (item.type === "fileChange")
+              } else if (text) {
+                const answer =
+                  item.type === "agentMessage" && item.phase !== "commentary"
+                    ? parseCodexOutput(text)
+                    : undefined;
+                if (answer?.deliverFiles.length) fileOnly = true;
+                output.push(answer?.reply ?? text);
+              } else if (item.type === "fileChange")
                 output.push(
                   `File changes${item.status ? ` (${item.status})` : ""}${item.changes?.length ? `\n\n${formatFileChanges(item.changes)}` : ""}`,
                 );
@@ -657,7 +672,7 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
               prompt: prompt ?? "",
               text:
                 [notice, ...output].filter(Boolean).join("\n\n") ||
-                "Codex finished with no text output.",
+                (fileOnly ? "" : "Codex finished with no text output."),
             });
             if (results.length >= count) return { session, running, results };
           }
@@ -825,6 +840,8 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
       }
       const completed = Promise.withResolvers<AgentResult | undefined>();
       const messages = new Map<string, string | null>();
+      let declaredOutput: ReturnType<typeof parseCodexOutput>;
+      const structuredMessages = new Set<string>();
       const generatedImages = new Map<string, AgentAttachment>();
       const interactions = new Map<
         string,
@@ -863,7 +880,20 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
           completed.resolve(undefined);
           return;
         }
-        const output = formatOutput();
+        let output = formatOutput();
+        let attachments = [...generatedImages.values()];
+        if (result.status === "completed" && declaredOutput?.deliverFiles.length && sessionId) {
+          try {
+            attachments = exportedFiles(
+              declaredOutput.deliverFiles,
+              exportPrefix(sessionId, input.taskId),
+            );
+            if (!declaredOutput.reply.trim()) output = [];
+          } catch {
+            attachments = [];
+            result = { status: "failed", text: "附件发送失败：Codex 提供了无效的文件名。" };
+          }
+        }
         const notice = [
           result.text,
           result.status === "interrupted"
@@ -874,10 +904,10 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
           .join("\n\n");
         completed.resolve({
           ...result,
-          ...(generatedImages.size ? { attachments: [...generatedImages.values()] } : {}),
+          ...(attachments.length ? { attachments } : {}),
           text:
             [notice, ...output.map((message) => message.text)].filter(Boolean).join("\n\n") ||
-            (generatedImages.size ? "图片已生成。" : "Codex finished with no text output."),
+            (attachments.length ? "" : "Codex finished with no text output."),
           messages: output.map((message, index) =>
             notice && index === output.length - 1
               ? { ...message, text: `${notice}\n\n${message.text}` }
@@ -901,7 +931,7 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
             if (message)
               message.text = [
                 message.text,
-                text,
+                structuredMessages.has(id) && text ? visibleCodexText(text) : text,
                 changes ? formattedChanges.get(changes) : undefined,
               ]
                 .filter(Boolean)
@@ -1169,6 +1199,22 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
               })
               .parse(message.params);
             if (event.threadId !== sessionId || !recordRun(event.turnId)) return;
+            let text = readItemText(event.item);
+            if (
+              input.fileDelivery &&
+              event.item.type === "agentMessage" &&
+              event.item.phase !== "commentary"
+            ) {
+              if (message.method === "item/started") structuredMessages.add(event.item.id);
+              else {
+                structuredMessages.delete(event.item.id);
+                const answer = parseCodexOutput(text ?? "");
+                if (answer) {
+                  declaredOutput = answer;
+                  text = answer.reply;
+                }
+              }
+            }
             if (
               message.method === "item/completed" &&
               event.item.type === "imageGeneration" &&
@@ -1191,7 +1237,6 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
               );
               publishPreview();
             }
-            const text = readItemText(event.item);
             if (
               text !== undefined &&
               (message.method === "item/completed" || !messages.has(event.item.id))
@@ -1520,6 +1565,14 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
           request("turn/start", {
             threadId: sessionId,
             input: createCodexInput(input.prompt, input.attachments),
+            ...(input.fileDelivery
+              ? {
+                  outputSchema: codexOutputSchema(
+                    exportPrefix(sessionId, input.taskId),
+                    input.fileDelivery.receipt,
+                  ),
+                }
+              : {}),
             ...(turnPermissionOverride ?? {}),
             ...(input.model ? { model: input.model } : {}),
             ...(input.reasoningEffort ? { effort: input.reasoningEffort } : {}),

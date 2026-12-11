@@ -79,6 +79,21 @@ export const stateSchema = z
         cwdMenu: listMenuSchema
           .refine((menu) => menu.page < Math.max(1, Math.ceil(menu.options.length / listPageSize)))
           .nullable(),
+        fileReceipts: z
+          .array(
+            z.strictObject({
+              taskId: id,
+              sessionId: z.string().nullable(),
+              runId: z.string().nullable(),
+              agent: z.string(),
+              outboxId: id,
+              name: z.string(),
+              status: z.enum(["pending", "sending", "sent", "failed", "unconfirmed"]),
+              messageId: messageId.optional(),
+              detail: z.string().optional(),
+            }),
+          )
+          .default([]),
         replyRetryAt: nonnegativeInteger,
         permissionMode: z.string().min(1).nullable(),
         permissionMenu: menuSchema.nullable(),
@@ -209,9 +224,11 @@ export const stateSchema = z
         taskId: id.optional(),
         segmentId: z.string().min(1).optional(),
         markdown: z.boolean().optional(),
+        resendOnMissingEdit: z.boolean().optional(),
         attachment: resultAttachmentSchema.optional(),
         priority: z.boolean(),
         afterId: id.optional(),
+        failureTarget: z.strictObject({ messageId, text: z.string() }).optional(),
         attempts: nonnegativeInteger,
         retryAt: nonnegativeInteger,
         interactionId: z.uuid().optional(),

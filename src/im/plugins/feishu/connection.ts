@@ -111,6 +111,7 @@ export function createFeishuConnection(
     policy: { dmMode: "allowlist", dmAllowlist: [source.userId] },
     // Each event has its own command, reply target and attachment source message.
     safety: { batch: { text: { delayMs: 0 } } },
+    outbound: { retry: { maxAttempts: 1 } },
     httpTimeoutMs: 60_000,
     connectTimeoutMs: 15_000,
     handshakeTimeoutMs: 15_000,
@@ -283,7 +284,7 @@ export function createFeishuConnection(
     previews.set(draft.key, draft.text);
   }
 
-  function classifyDeliveryError(error: unknown): ImDeliveryFailure {
+  function classifyDeliveryError(error: unknown, reply: ImReply): ImDeliveryFailure {
     const code = failureCode(error);
     if (
       [
@@ -310,6 +311,13 @@ export function createFeishuConnection(
         ...(Number.isFinite(seconds) && seconds > 0 && { retryAfterSeconds: seconds }),
       };
     }
+    // An upload failure precedes message creation. A lost send response can follow it.
+    if (
+      reply.attachment &&
+      code !== "not_connected" &&
+      !(error instanceof LarkChannelError && error.code === "upload_failed")
+    )
+      return { kind: "unconfirmed", code, attachmentError: "未取得飞书的消息回执。" };
     return { kind: "retry", code };
   }
 

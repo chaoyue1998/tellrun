@@ -45,6 +45,14 @@ export function createTelegramConnection(
   let retryAfterAt = 0;
   bot.api.config.use(async (prev, method, payload, signal) => {
     if (connectionMethods.has(method)) return prev(method, payload, signal);
+    if (uploadMethods.has(method) && Date.now() < retryAfterAt) {
+      return {
+        ok: false,
+        error_code: 429,
+        description: "Too Many Requests",
+        parameters: { retry_after: Math.ceil((retryAfterAt - Date.now()) / 1000) },
+      };
+    }
     while (Date.now() < retryAfterAt) {
       try {
         await setTimeout(retryAfterAt - Date.now(), undefined, { signal: signal as AbortSignal });
@@ -61,7 +69,7 @@ export function createTelegramConnection(
     return result;
   });
   bot.api.config.use((prev, method, payload, signal) =>
-    connectionMethods.has(method) || transientMethods.has(method)
+    connectionMethods.has(method) || transientMethods.has(method) || uploadMethods.has(method)
       ? prev(method, payload, signal)
       : autoRetry({ maxRetryAttempts: 2, maxDelaySeconds: 5, rethrowHttpErrors: true })(
           prev,
@@ -399,7 +407,29 @@ export function createTelegramConnection(
     return messageId;
   }
 
-  function classifyDeliveryError(error: unknown): ImDeliveryFailure | undefined {
+  function classifyDeliveryError(error: unknown, reply: ImReply): ImDeliveryFailure | undefined {
+    // No request reached Telegram if the socket never connected.
+    if (
+      error instanceof HttpError &&
+      error.error instanceof Error &&
+      "code" in error.error &&
+      ["ENOTFOUND", "EAI_AGAIN", "ECONNREFUSED", "ENETUNREACH", "EHOSTUNREACH"].includes(
+        String(error.error.code),
+      )
+    )
+      return { kind: "retry", code: String(error.error.code) };
+    if (
+      reply.attachment &&
+      (error instanceof HttpError ||
+        (error instanceof Error && /timed out/i.test(error.message)) ||
+        (error instanceof GrammyError && error.error_code >= 500))
+    ) {
+      return {
+        kind: "unconfirmed",
+        code: "upload_unconfirmed",
+        attachmentError: "未取得 Telegram 的消息回执。",
+      };
+    }
     if (
       !(
         error instanceof GrammyError ||
