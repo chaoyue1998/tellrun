@@ -1,35 +1,50 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { symlink, unlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import { Api, type InputFile } from "grammy";
-import {
-  exportedFiles,
-  exportPrefix,
-  parseCodexOutput,
-  visibleCodexText,
-} from "../src/agents/codex/output.js";
+import { extractSandboxLinks } from "../src/agents/codex/sandbox-links.js";
 import { readOutgoingAttachment } from "../src/core/attachments.js";
 import { sendFeishuAttachment } from "../src/im/plugins/feishu/attachments.js";
 import { sendTelegramAttachment } from "../src/im/plugins/telegram/attachments.js";
 
-test("only the reply is visible while Codex streams a structured answer", () => {
-  const reply = 'line 1\n中文 "🙂"\\end';
-  const json = JSON.stringify({ reply, deliverFiles: ["头像.png"] });
-  for (let n = 0; n <= json.length; n++)
-    assert.ok(reply.startsWith(visibleCodexText(json.slice(0, n))));
-  assert.equal(visibleCodexText(json), reply);
-  assert.deepEqual(parseCodexOutput(json)?.deliverFiles, ["头像.png"]);
-  assert.equal(visibleCodexText(JSON.stringify({ reply: "", deliverFiles: ["头像.png"] })), "");
+test("the original Codex download link becomes an attachment", () => {
+  const path = "/mnt/data/aikii-x-avatar-charcoal.png";
+  const link = `[下载深炭灰头像原图](sandbox:${path})`;
+  const file = { path, name: "aikii-x-avatar-charcoal.png", kind: "image" };
+  assert.deepEqual(extractSandboxLinks(link), { text: "", attachments: [file] });
+  assert.deepEqual(extractSandboxLinks(`sandbox:${path}`), { text: "", attachments: [file] });
+  assert.deepEqual(extractSandboxLinks(`${link}（600 × 600 PNG）`), {
+    text: "下载深炭灰头像原图（600 × 600 PNG）",
+    attachments: [file],
+  });
+  assert.deepEqual(extractSandboxLinks(`下载深炭灰头像原图 (sandbox:${path})`).attachments, [file]);
+});
+
+test("local links preserve code, quoted examples and paths outside the export directory", () => {
+  const valid = "[图片](sandbox:/mnt/data/a.png)";
+  const ignored = [
+    `\`${valid}\``,
+    `> ${valid}`,
+    `\`\`\`md\n${valid}\n\`\`\``,
+    "[外部文件](sandbox:/etc/hosts)",
+    "[上级文件](sandbox:/mnt/data/%2e%2e/hosts)",
+    "[无效文件](sandbox:/mnt/data/a%00.png)",
+    "[在线文件](https://example.test/a.png)",
+  ].join("\n");
+  assert.deepEqual(extractSandboxLinks(ignored), { text: ignored, attachments: [] });
 });
 
 for (const name of ["头像.png", "report.txt"]) {
   test(`Codex delivers ${name} through both IM upload APIs`, async (t) => {
-    const prefix = exportPrefix(randomUUID(), 303);
-    const files = exportedFiles([name, name], prefix);
-    assert.equal(files.length, 1);
-    const file = files[0];
-    assert.ok(file);
+    const { attachments } = extractSandboxLinks(
+      `[下载](sandbox:/mnt/data/${encodeURIComponent(name)})`,
+    );
+    const attachment = attachments[0];
+    assert.ok(attachment);
+    const file = { ...attachment, path: join(tmpdir(), `tellrun-test-${randomUUID()}`) };
     const image = name.endsWith(".png");
     const bytes = image ? Buffer.from("89504e470d0a1a0a", "hex") : Buffer.from("report");
     await writeFile(file.path, bytes, { flag: "wx", mode: 0o600 });
@@ -74,11 +89,10 @@ for (const name of ["头像.png", "report.txt"]) {
 }
 
 test("delivery reads only a regular, bounded export", async (t) => {
-  const prefix = exportPrefix(randomUUID(), 1);
+  const prefix = join(tmpdir(), `tellrun-test-${randomUUID()}-`);
   const file = { path: `${prefix}report` };
   await writeFile(file.path, "data", { flag: "wx" });
   t.after(() => unlink(file.path));
-  assert.throws(() => exportedFiles(["../outside"], prefix));
   await symlink(file.path, `${prefix}link`);
   t.after(() => unlink(`${prefix}link`));
   await assert.rejects(readOutgoingAttachment(`${prefix}link`, 1024));

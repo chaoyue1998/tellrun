@@ -191,7 +191,6 @@ export interface Agent {
     taskId: number;
     cwd: string;
     prompt: string;
-    fileDelivery?: { receipt: string };
     attachments?: AgentAttachment[];
     sessionId: string | null;
     runId?: string | null;

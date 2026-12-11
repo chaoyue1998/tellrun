@@ -1,6 +1,7 @@
-import { constants, open } from "node:fs/promises";
+import { constants, open, realpath, stat } from "node:fs/promises";
 
 export const maxAttachmentBytes = 20 * 1024 * 1024;
+export const sandboxFileRoot = "/mnt/data";
 
 export class AttachmentError extends Error {}
 
@@ -22,6 +23,13 @@ export function detectImageMimeType(bytes: Buffer): string | undefined {
 
 // Read the same regular file that was validated, including when an upload is retried.
 export async function readOutgoingAttachment(path: string, maxBytes: number) {
+  const sandboxFile = path.startsWith(`${sandboxFileRoot}/`);
+  if (sandboxFile) {
+    const resolved = await realpath(path).catch(() => {
+      throw new AttachmentError("无法读取附件，请确认文件存在且可读。");
+    });
+    if (resolved !== path) throw new AttachmentError("附件路径必须指向 /mnt/data 下的实际文件。");
+  }
   const file = await open(
     path,
     constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
@@ -30,6 +38,11 @@ export async function readOutgoingAttachment(path: string, maxBytes: number) {
   });
   try {
     const info = await file.stat();
+    if (sandboxFile) {
+      const current = await stat(path);
+      if (current.dev !== info.dev || current.ino !== info.ino || (await realpath(path)) !== path)
+        throw new AttachmentError("附件路径必须指向 /mnt/data 下的实际文件。");
+    }
     if (!info.isFile() || info.nlink !== 1 || !info.size)
       throw new AttachmentError("附件必须是非空的独立文件。");
     if (info.size > maxBytes)

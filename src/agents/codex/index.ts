@@ -32,14 +32,8 @@ import {
   fileChangesSchema,
   parseCodexInteraction,
 } from "./interaction.js";
-import {
-  codexOutputSchema,
-  exportedFiles,
-  exportPrefix,
-  parseCodexOutput,
-  visibleCodexText,
-} from "./output.js";
 import { type CodexMessage, createCodexRpc } from "./rpc.js";
+import { extractSandboxLinks } from "./sandbox-links.js";
 
 const turnSchema = z.object({
   id: z.string().min(1),
@@ -593,7 +587,6 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
               continue;
             }
             let prompt: string | undefined;
-            let fileOnly = false;
             const output: string[] = [];
             for (const value of turn.items) {
               const item = textItemSchema
@@ -618,12 +611,15 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
                   .filter(Boolean)
                   .join("\n\n");
               } else if (text) {
-                const answer =
+                const linked =
                   item.type === "agentMessage" && item.phase !== "commentary"
-                    ? parseCodexOutput(text)
+                    ? extractSandboxLinks(text)
                     : undefined;
-                if (answer?.deliverFiles.length) fileOnly = true;
-                output.push(answer?.reply ?? text);
+                output.push(
+                  linked
+                    ? linked.text || linked.attachments.map((file) => file.name).join("\n")
+                    : text,
+                );
               } else if (item.type === "fileChange")
                 output.push(
                   `File changes${item.status ? ` (${item.status})` : ""}${item.changes?.length ? `\n\n${formatFileChanges(item.changes)}` : ""}`,
@@ -644,7 +640,7 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
               prompt: prompt ?? "",
               text:
                 [notice, ...output].filter(Boolean).join("\n\n") ||
-                (fileOnly ? "" : "Codex finished with no text output."),
+                "Codex finished with no text output.",
             });
             if (results.length >= count) return { session, running, results };
           }
@@ -812,8 +808,7 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
       }
       const completed = Promise.withResolvers<AgentResult | undefined>();
       const messages = new Map<string, string | null>();
-      let declaredOutput: ReturnType<typeof parseCodexOutput>;
-      const structuredMessages = new Set<string>();
+      const linkedFiles = new Map<string, AgentAttachment[]>();
       const generatedImages = new Map<string, AgentAttachment>();
       const interactions = new Map<
         string,
@@ -841,7 +836,7 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
       let errorTimer: ReturnType<typeof setTimeout> | undefined;
       const { publish: publishPreview, cancel: cancelPreview } = createPreviewPublisher({
         isStopped: () => settled || controller.signal.aborted,
-        getMessages: formatOutput,
+        getMessages: () => formatOutput(true),
         onText: (messages) => input.onText(messages),
         onError: () => fail("Cannot update Codex preview. Task status unknown."),
       });
@@ -856,20 +851,12 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
           completed.resolve(undefined);
           return;
         }
-        let output = formatOutput();
-        let attachments = [...generatedImages.values()];
-        if (result.status === "completed" && declaredOutput?.deliverFiles.length && sessionId) {
-          try {
-            attachments = exportedFiles(
-              declaredOutput.deliverFiles,
-              exportPrefix(sessionId, input.taskId),
-            );
-            if (!declaredOutput.reply.trim()) output = [];
-          } catch {
-            attachments = [];
-            result = { status: "failed", text: "附件发送失败：Codex 提供了无效的文件名。" };
-          }
-        }
+        const output = formatOutput();
+        const files = new Map(generatedImages);
+        if (result.status === "completed")
+          for (const links of linkedFiles.values())
+            for (const file of links) files.set(file.path, file);
+        const attachments = [...files.values()];
         const notice = [
           result.text,
           result.status === "interrupted"
@@ -892,7 +879,7 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
         });
       }
 
-      function formatOutput() {
+      function formatOutput(preview = false) {
         return [...messages]
           .reduce<AgentMessage[]>((output, [id, text]) => {
             if (text === null) {
@@ -907,7 +894,9 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
             if (message)
               message.text = [
                 message.text,
-                structuredMessages.has(id) && text ? visibleCodexText(text) : text,
+                preview && text.includes("sandbox:/mnt/data/")
+                  ? extractSandboxLinks(text).text
+                  : text,
                 changes ? formattedChanges.get(changes) : undefined,
               ]
                 .filter(Boolean)
@@ -1158,18 +1147,15 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
             if (event.threadId !== sessionId || !recordRun(event.turnId)) return;
             let text = readItemText(event.item);
             if (
-              input.fileDelivery &&
+              text &&
+              message.method === "item/completed" &&
               event.item.type === "agentMessage" &&
               event.item.phase !== "commentary"
             ) {
-              if (message.method === "item/started") structuredMessages.add(event.item.id);
-              else {
-                structuredMessages.delete(event.item.id);
-                const answer = parseCodexOutput(text ?? "");
-                if (answer) {
-                  declaredOutput = answer;
-                  text = answer.reply;
-                }
+              const linked = extractSandboxLinks(text);
+              if (linked.attachments.length) {
+                linkedFiles.set(event.item.id, linked.attachments);
+                text = linked.text;
               }
             }
             if (
@@ -1522,14 +1508,6 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
           request("turn/start", {
             threadId: sessionId,
             input: createCodexInput(input.prompt, input.attachments),
-            ...(input.fileDelivery
-              ? {
-                  outputSchema: codexOutputSchema(
-                    exportPrefix(sessionId, input.taskId),
-                    input.fileDelivery.receipt,
-                  ),
-                }
-              : {}),
             ...(turnPermissionOverride ?? {}),
             ...(input.model ? { model: input.model } : {}),
             ...(input.reasoningEffort ? { effort: input.reasoningEffort } : {}),

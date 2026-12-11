@@ -529,23 +529,15 @@ export function createState(options: {
 
   return {
     capabilitiesFor,
-    fileDeliverySummary(
-      channelId: number,
-      agent: string,
-      sessionId: string | null,
-      runId?: string,
-    ) {
+    fileDeliverySummary(channelId: number, agent: string, sessionId: string | null, runId: string) {
       if (!sessionId) return "";
       const receipts =
         state.channels
           .find((row) => row.id === channelId)
           ?.fileReceipts.filter(
-            (row) =>
-              row.agent === agent && row.sessionId === sessionId && (!runId || row.runId === runId),
+            (row) => row.agent === agent && row.sessionId === sessionId && row.runId === runId,
           ) ?? [];
-      const taskId = runId ? undefined : receipts.at(-1)?.taskId;
       return receipts
-        .filter((row) => taskId === undefined || row.taskId === taskId)
         .map((row) => {
           const status = {
             pending: "待发送",
