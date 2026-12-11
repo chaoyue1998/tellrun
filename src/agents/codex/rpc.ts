@@ -1,12 +1,7 @@
-import {
-  createJSONRPCErrorResponse,
-  createJSONRPCSuccessResponse,
-  JSONRPCClient,
-  type JSONRPCRequest,
-} from "json-rpc-2.0";
+import { createJSONRPCErrorResponse, JSONRPCClient, type JSONRPCRequest } from "json-rpc-2.0";
 import type WebSocket from "ws";
 import { z } from "zod";
-import { tellrunVersion } from "../updates.js";
+import { rpcClientInfo, toRpcResponse } from "../../utils/rpc.js";
 
 const messageSchema = z.object({
   id: z.union([z.number(), z.string()]).optional(),
@@ -69,16 +64,7 @@ export function createCodexRpc(
       const message = messageSchema.parse(JSON.parse(data.toString()));
       if (message.method) handlers.onMessage?.(message);
       else if (typeof message.id === "number")
-        client.receive(
-          message.error
-            ? createJSONRPCErrorResponse(
-                message.id,
-                message.error.code,
-                message.error.message ?? "",
-                "codex",
-              )
-            : createJSONRPCSuccessResponse(message.id, message.result),
-        );
+        client.receive(toRpcResponse(message.id, message, "codex"));
     } catch {
       fail("Invalid Codex response. Check CLI version and connection.");
     }
@@ -90,11 +76,7 @@ export function createCodexRpc(
     close,
     async initialize() {
       await request("initialize", {
-        clientInfo: {
-          name: "tellrun",
-          title: "Tellrun",
-          version: tellrunVersion,
-        },
+        clientInfo: rpcClientInfo,
         capabilities: { experimentalApi: true, requestAttestation: false },
       });
       write({ method: "initialized" });

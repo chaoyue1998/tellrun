@@ -1,6 +1,6 @@
 import type { CoreState } from "../core/state.js";
 import { type IncomingMessage, listPageSize, type MessageId } from "../core/types.js";
-import { truncateText } from "../text.js";
+import { truncateText } from "../utils/text.js";
 
 type Reply = NonNullable<ReturnType<CoreState["claimReply"]>>;
 type Button = { text: string; data: string };

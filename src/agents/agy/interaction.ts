@@ -1,6 +1,12 @@
-import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import type { AgentInteraction } from "../core/types.js";
+import type { AgentInteraction } from "../../core/types.js";
+import {
+  checkInteractionSize,
+  createApprovalInteraction,
+  noApprovalOptionsError,
+  unsupportedInteraction,
+} from "../../utils/interaction.js";
+import { truncateText } from "../../utils/text.js";
 
 const toolCallContentItemSchema = z.union([
   z.object({
@@ -54,9 +60,11 @@ export interface AgyApprovalResponse {
   result: { outcome: { outcome: "selected"; optionId: string } };
 }
 
-function truncateText(text: string, limit = 2_000) {
-  const chars = [...text];
-  return chars.length > limit ? `${chars.slice(0, limit).join("")}\n…(truncated)` : text;
+function truncateToolDetails(text: string, limit = 2_000) {
+  return truncateText(text, limit, {
+    unit: "codePoint",
+    onOverflow: (characters) => `${characters.slice(0, limit).join("")}\n…(truncated)`,
+  });
 }
 
 function formatToolDetails(
@@ -89,7 +97,7 @@ function formatToolDetails(
     } else {
       const serialized = typeof input === "string" ? input : JSON.stringify(input, null, 2);
       if (serialized && serialized !== "{}") {
-        lines.push(truncateText(serialized));
+        lines.push(truncateToolDetails(serialized));
       }
     }
   }
@@ -101,16 +109,16 @@ function formatToolDetails(
       if (parsed.data.type === "diff") {
         const parts = [`Diff: ${parsed.data.path}`];
         if (parsed.data.oldText != null) {
-          parts.push(`--- old\n${truncateText(parsed.data.oldText, 800)}`);
+          parts.push(`--- old\n${truncateToolDetails(parsed.data.oldText, 800)}`);
         }
-        parts.push(`+++ new\n${truncateText(parsed.data.newText, 800)}`);
+        parts.push(`+++ new\n${truncateToolDetails(parsed.data.newText, 800)}`);
         previews.push(parts.join("\n"));
       } else if (parsed.data.content.type === "text" && parsed.data.content.text) {
-        previews.push(truncateText(parsed.data.content.text, 1_000));
+        previews.push(truncateToolDetails(parsed.data.content.text, 1_000));
       }
     }
     if (previews.length) {
-      lines.push(truncateText(previews.join("\n\n"), 2_000));
+      lines.push(truncateToolDetails(previews.join("\n\n"), 2_000));
     }
   }
   return lines.join("\n");
@@ -128,24 +136,13 @@ export function parseAgyInteraction(
     }
   | { error: string; unsupported?: true } {
   if (method !== "session/request_permission") {
-    return {
-      error: "Unsupported request. Handle locally before sending a new message.",
-      unsupported: true,
-    };
+    return unsupportedInteraction();
   }
   const parsed = permissionRequestSchema.safeParse(params);
   if (!parsed.success) {
     return { error: "Invalid permission request from Antigravity." };
   }
-  const interaction: AgentInteraction = {
-    id: randomUUID(),
-    kind: "approval",
-    text: formatToolDetails(parsed.data.toolCall, cwd),
-    expiresAt: null,
-    blocking: true,
-    choices: [],
-    questions: [],
-  };
+  const interaction = createApprovalInteraction(formatToolDetails(parsed.data.toolCall, cwd));
   const approvals = new Map<string, AgyApprovalResponse>();
   for (const option of parsed.data.options) {
     if (approvals.has(option.optionId)) continue;
@@ -155,10 +152,9 @@ export function parseAgyInteraction(
     });
   }
   if (!interaction.choices.length) {
-    return { error: "No supported approval options. Handle locally before sending a new message." };
+    return { error: noApprovalOptionsError };
   }
-  if (JSON.stringify(interaction).length > 64_000) {
-    return { error: "Request too large. Handle locally before sending a new message." };
-  }
+  const sizeError = checkInteractionSize(interaction);
+  if (sizeError) return sizeError;
   return { sessionId: parsed.data.sessionId, request: interaction, approvals };
 }

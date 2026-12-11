@@ -4,10 +4,9 @@ import { isAbsolute } from "node:path";
 import { promisify } from "node:util";
 import { JSONRPCErrorException } from "json-rpc-2.0";
 import { z } from "zod";
-import { normalizeSessionName } from "../core/session-label.js";
+import { normalizeSessionName } from "../../core/session-label.js";
 import type {
   Agent,
-  AgentAttachment,
   AgentMessage,
   AgentModel,
   AgentOption,
@@ -16,13 +15,15 @@ import type {
   AgentUsage,
   AgentUsageGroup,
   AgentUsageWindow,
-  InteractionAnswer,
-} from "../core/types.js";
-import { AgentError, listPageSize } from "../core/types.js";
-import { type AgyContentBlock, createAgyInput } from "./agy-input.js";
-import { type AgyApprovalResponse, parseAgyInteraction } from "./agy-interaction.js";
-import { type AgyRpc, type AgyRpcMessage, createAgyRpc } from "./agy-rpc.js";
-import { loadAgentEnv } from "./env.js";
+} from "../../core/types.js";
+import { AgentError, listPageSize } from "../../core/types.js";
+import { raceWithSignal } from "../../utils/abort.js";
+import { probeAgentCli } from "../../utils/cli.js";
+import { createPreviewPublisher } from "../../utils/preview.js";
+import { createTaskControls, type TaskRuntime } from "../../utils/task-controls.js";
+import { type AgyContentBlock, createAgyInput } from "./input.js";
+import { type AgyApprovalResponse, parseAgyInteraction } from "./interaction.js";
+import { type AgyRpc, type AgyRpcMessage, createAgyRpc } from "./rpc.js";
 
 const fallbackPermissionModes: readonly AgentOption[] = [
   { id: "auto", label: "Auto" },
@@ -44,6 +45,7 @@ function formatModeLabel(id: string, name: string | null | undefined) {
 }
 
 const defaultSessionName = "New session";
+const cancelledRequestMessage = "Request cancelled.";
 
 const knownEfforts = [
   { id: "low", label: "Low" },
@@ -173,13 +175,10 @@ interface SessionSubscriber {
   onDisconnect?: (reason: string) => void;
 }
 
-interface TaskRuntime {
+interface AgyTaskRuntime extends TaskRuntime {
   sessionId?: string;
   promptDispatched: boolean;
   activePrompt?: string;
-  controller: AbortController;
-  steer?: (prompt: string, attachments?: AgentAttachment[]) => Promise<void>;
-  respond?: (id: string, answer: InteractionAnswer) => Promise<boolean>;
 }
 
 function extractSelectOptions(raw: unknown): { value: string; name: string }[] {
@@ -316,15 +315,8 @@ function formatSessionLabel(title: string | null | undefined, fallback = "Untitl
 }
 
 export async function createAgyAgent(command = "agy"): Promise<Agent> {
-  const { env, unavailableReason } = await loadAgentEnv("Antigravity");
-  const { stdout } = unavailableReason
-    ? { stdout: "" }
-    : await promisify(execFile)(command, ["--version"], {
-        timeout: 5_000,
-        maxBuffer: 4_096,
-        env,
-      });
-  const firstLine = stdout
+  const { env, unavailableReason, versionOutput } = await probeAgentCli(command, "Antigravity");
+  const firstLine = versionOutput
     .split(/\r?\n/u)
     .map((line) => line.trim())
     .find(Boolean);
@@ -351,28 +343,10 @@ export async function createAgyAgent(command = "agy"): Promise<Agent> {
   let cachedModes: AgentOption[] = [];
   let cachedDefaultModeId: string | null = null;
   const pendingCatalogs = new Map<string, Promise<ModelCatalog>>();
-  const tasks = new Map<number, TaskRuntime>();
+  const tasks = new Map<number, AgyTaskRuntime>();
   const subscribers = new Map<string, Set<SessionSubscriber>>();
   const openSessions = new Set<string>();
   const createdSessions = new Map<string, { cwd: string; label: string }>();
-
-  function raceWithSignal<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
-    if (signal.aborted) return Promise.reject(signal.reason ?? new Error("Request cancelled."));
-    return new Promise<T>((resolve, reject) => {
-      const onAbort = () => reject(signal.reason ?? new Error("Request cancelled."));
-      signal.addEventListener("abort", onAbort, { once: true });
-      promise.then(
-        (value) => {
-          signal.removeEventListener("abort", onAbort);
-          resolve(value);
-        },
-        (error) => {
-          signal.removeEventListener("abort", onAbort);
-          reject(error);
-        },
-      );
-    });
-  }
 
   function updateCachedCatalog(
     meta: z.infer<typeof sessionCatalogMetaSchema>,
@@ -586,7 +560,7 @@ export async function createAgyAgent(command = "agy"): Promise<Agent> {
     }
     const current = startingRpc;
     if (!signal) return current;
-    return await raceWithSignal(current, signal);
+    return await raceWithSignal(current, signal, cancelledRequestMessage);
   }
 
   async function controlRequest<T>(
@@ -596,7 +570,11 @@ export async function createAgyAgent(command = "agy"): Promise<Agent> {
     signal: AbortSignal,
     timeoutMs = 45_000,
   ): Promise<T> {
-    return await raceWithSignal(rpc.request(method, params, timeoutMs) as Promise<T>, signal);
+    return await raceWithSignal(
+      rpc.request(method, params, timeoutMs) as Promise<T>,
+      signal,
+      cancelledRequestMessage,
+    );
   }
 
   async function createSessionOnRpc(
@@ -625,7 +603,7 @@ export async function createAgyAgent(command = "agy"): Promise<Agent> {
       .catch(() => {});
     let raw: unknown;
     try {
-      raw = await raceWithSignal(rawPromise, signal);
+      raw = await raceWithSignal(rawPromise, signal, cancelledRequestMessage);
     } catch (error) {
       callerDropped = true;
       throw error;
@@ -708,7 +686,7 @@ export async function createAgyAgent(command = "agy"): Promise<Agent> {
       pendingCatalogs.set(cwd, fetchPromise);
       pending = fetchPromise;
     }
-    return await raceWithSignal(pending, signal);
+    return await raceWithSignal(pending, signal, cancelledRequestMessage);
   }
 
   async function fetchAllSessions(signal: AbortSignal) {
@@ -1129,7 +1107,7 @@ export async function createAgyAgent(command = "agy"): Promise<Agent> {
       }
 
       const controller = new AbortController();
-      const runtime: TaskRuntime = { controller, promptDispatched: false };
+      const runtime: AgyTaskRuntime = { controller, promptDispatched: false };
       tasks.set(input.taskId, runtime);
 
       const explicitModeId = input.permissionMode ?? undefined;
@@ -1150,9 +1128,7 @@ export async function createAgyAgent(command = "agy"): Promise<Agent> {
           approvals: Map<string, AgyApprovalResponse>;
         }
       >();
-      let previewTimer: ReturnType<typeof setTimeout> | undefined;
       let interruptTimer: ReturnType<typeof setTimeout> | undefined;
-      let nextPreviewAt = 0;
       let settled = false;
       let rpc: AgyRpc | undefined;
       let sessionId = input.sessionId ?? undefined;
@@ -1161,6 +1137,12 @@ export async function createAgyAgent(command = "agy"): Promise<Agent> {
       let dispatched = false;
       const queuedPrompts: { blocks: AgyContentBlock[]; text: string }[] = [];
       let disconnectedReason: string | undefined;
+      const { publish: publishPreview, cancel: cancelPreview } = createPreviewPublisher({
+        isStopped: () => settled || controller.signal.aborted,
+        getMessages: formatOutput,
+        onText: (messages) => input.onText(messages),
+        onError: () => fail("Cannot update Antigravity preview. Task status unknown."),
+      });
 
       function formatOutput(): AgentMessage[] {
         return segments
@@ -1192,8 +1174,7 @@ export async function createAgyAgent(command = "agy"): Promise<Agent> {
       function finish(result?: AgentResult) {
         if (settled) return;
         settled = true;
-        clearTimeout(previewTimer);
-        previewTimer = undefined;
+        cancelPreview();
         clearTimeout(interruptTimer);
         interruptTimer = undefined;
         completed.resolve(result);
@@ -1202,25 +1183,6 @@ export async function createAgyAgent(command = "agy"): Promise<Agent> {
       function fail(notice: string) {
         if (settled) return;
         finish(buildResult("interrupted", notice));
-      }
-
-      function publishPreview() {
-        if (settled || controller.signal.aborted || previewTimer) return;
-        if (Date.now() < nextPreviewAt) {
-          previewTimer = setTimeout(() => {
-            previewTimer = undefined;
-            try {
-              publishPreview();
-            } catch {
-              fail("Cannot update Antigravity preview. Task status unknown.");
-            }
-          }, nextPreviewAt - Date.now());
-          return;
-        }
-        const output = formatOutput();
-        if (!nextPreviewAt && !output.length) return;
-        nextPreviewAt = Date.now() + 1_000;
-        input.onText(output);
       }
 
       function cancelPendingInteractions(reason: string, notifyState: boolean) {
@@ -1271,8 +1233,7 @@ export async function createAgyAgent(command = "agy"): Promise<Agent> {
       }
 
       const onAbort = () => {
-        clearTimeout(previewTimer);
-        previewTimer = undefined;
+        cancelPreview();
         if (settled) return;
         if (controller.signal.reason === "disconnect") {
           cancelPendingInteractions("Service stopping.", false);
@@ -1708,8 +1669,7 @@ export async function createAgyAgent(command = "agy"): Promise<Agent> {
         return await completed.promise;
       } finally {
         settled = true;
-        clearTimeout(previewTimer);
-        previewTimer = undefined;
+        cancelPreview();
         clearTimeout(interruptTimer);
         interruptTimer = undefined;
         controller.signal.removeEventListener("abort", onAbort);
@@ -1720,19 +1680,7 @@ export async function createAgyAgent(command = "agy"): Promise<Agent> {
       }
     },
 
-    async respond(taskId, id, answer) {
-      return tasks.get(taskId)?.respond?.(id, answer) ?? false;
-    },
-
-    steer(taskId, prompt, attachments) {
-      const steer = tasks.get(taskId)?.steer;
-      if (!steer) {
-        return Promise.reject(
-          new AgentError("Antigravity has no active turn. Input not sent; resend to continue."),
-        );
-      }
-      return steer(prompt, attachments);
-    },
+    ...createTaskControls(tasks, "Antigravity"),
 
     disconnect(taskId) {
       if (taskId !== undefined) {
@@ -1757,10 +1705,6 @@ export async function createAgyAgent(command = "agy"): Promise<Agent> {
       }
       activeIsolatedRpcs.clear();
       openSessions.clear();
-    },
-
-    interrupt(taskId) {
-      tasks.get(taskId)?.controller.abort();
     },
   };
 }

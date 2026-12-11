@@ -7,7 +7,7 @@ import { promisify } from "node:util";
 import { JSONRPCErrorException } from "json-rpc-2.0";
 import WebSocket from "ws";
 import { z } from "zod";
-import { normalizeSessionName } from "../core/session-label.js";
+import { normalizeSessionName } from "../../core/session-label.js";
 import type {
   Agent,
   AgentAttachment,
@@ -20,30 +20,26 @@ import type {
   AgentUsage,
   AgentUsageGroup,
   AgentUsageWindow,
-  InteractionAnswer,
-} from "../core/types.js";
-import { AgentError, listPageSize } from "../core/types.js";
-import { createCodexInput } from "./codex-input.js";
+} from "../../core/types.js";
+import { AgentError, listPageSize } from "../../core/types.js";
+import { raceWithSignal } from "../../utils/abort.js";
+import { probeAgentCli } from "../../utils/cli.js";
+import { createPreviewPublisher } from "../../utils/preview.js";
+import { createTaskControls, type TaskRuntime } from "../../utils/task-controls.js";
+import { createCodexInput } from "./input.js";
 import {
   type CodexApprovalResponse,
   fileChangesSchema,
   parseCodexInteraction,
-} from "./codex-interaction.js";
+} from "./interaction.js";
 import {
   codexOutputSchema,
   exportedFiles,
   exportPrefix,
   parseCodexOutput,
   visibleCodexText,
-} from "./codex-output.js";
-import { type CodexMessage, createCodexRpc } from "./codex-rpc.js";
-import { loadAgentEnv } from "./env.js";
-
-interface TaskRuntime {
-  controller: AbortController;
-  steer?: (prompt: string, attachments?: AgentAttachment[]) => Promise<void>;
-  respond?: (id: string, answer: InteractionAnswer) => Promise<boolean>;
-}
+} from "./output.js";
+import { type CodexMessage, createCodexRpc } from "./rpc.js";
 
 const turnSchema = z.object({
   id: z.string().min(1),
@@ -309,15 +305,9 @@ function buildTurnSandboxPolicy(
 }
 
 export async function createCodexAgent(command = "codex"): Promise<Agent> {
-  const { env, unavailableReason } = await loadAgentEnv("Codex");
-  const { stdout } = unavailableReason
-    ? { stdout: "" }
-    : await promisify(execFile)(command, ["--version"], {
-        timeout: 5_000,
-        maxBuffer: 4_096,
-        env,
-      });
-  if (!unavailableReason && !/^codex-cli \S+$/.test(stdout.trim()))
+  const { env, unavailableReason, versionOutput } = await probeAgentCli(command, "Codex");
+  const versionLine = versionOutput.trim();
+  if (!unavailableReason && !/^codex-cli \S+$/.test(versionLine))
     throw new Error("Unrecognized Codex CLI version.");
   const tasks = new Map<number, TaskRuntime>();
   const pendingModelCatalogs = new Map<string, PendingModelQuery<ModelCatalog>>();
@@ -325,24 +315,6 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
     string,
     PendingModelQuery<z.infer<typeof modelConfigResponseSchema>["config"]>
   >();
-
-  function raceWithSignal<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
-    if (signal.aborted) return Promise.reject(signal.reason);
-    return new Promise<T>((resolve, reject) => {
-      const onAbort = () => reject(signal.reason);
-      signal.addEventListener("abort", onAbort, { once: true });
-      promise.then(
-        (value) => {
-          signal.removeEventListener("abort", onAbort);
-          resolve(value);
-        },
-        (error: unknown) => {
-          signal.removeEventListener("abort", onAbort);
-          reject(error);
-        },
-      );
-    });
-  }
 
   async function connectServer(cwd: string, signal: AbortSignal): Promise<WebSocket> {
     signal.throwIfAborted();
@@ -476,7 +448,7 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
 
   return {
     name: "Codex",
-    version: unavailableReason ? "Unavailable" : stdout.trim().replace(/^codex-cli /, ""),
+    version: unavailableReason ? "Unavailable" : versionLine.replace(/^codex-cli /, ""),
     ...(unavailableReason ? { unavailableReason } : {}),
     permissionModes: permissionModes.map(({ id, label }) => ({ id, label })),
     async listSessions(cwd, signal, cursor = null) {
@@ -857,8 +829,6 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
       const seenQuestions = new Set<string>();
       const fileChanges = new Map<string, z.infer<typeof fileChangesSchema>>();
       const formattedChanges = new WeakMap<z.infer<typeof fileChangesSchema>, string>();
-      let previewTimer: ReturnType<typeof setTimeout> | undefined;
-      let nextPreviewAt = 0;
       const earlyMessages: CodexMessage[] = [];
       let earlyMessageSize = 0;
       let sessionId = input.sessionId ?? undefined;
@@ -869,11 +839,17 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
       let interruptTimer: ReturnType<typeof setTimeout> | undefined;
       let retryNotified = false;
       let errorTimer: ReturnType<typeof setTimeout> | undefined;
+      const { publish: publishPreview, cancel: cancelPreview } = createPreviewPublisher({
+        isStopped: () => settled || controller.signal.aborted,
+        getMessages: formatOutput,
+        onText: (messages) => input.onText(messages),
+        onError: () => fail("Cannot update Codex preview. Task status unknown."),
+      });
 
       function finish(result?: AgentResult) {
         if (settled) return;
         settled = true;
-        clearTimeout(previewTimer);
+        cancelPreview();
         for (const interaction of interactions.values()) clearTimeout(interaction.timer);
         interactions.clear();
         if (!result) {
@@ -941,25 +917,6 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
           .filter((message) => message.text.trim());
       }
 
-      function publishPreview() {
-        if (settled || controller.signal.aborted || previewTimer) return;
-        if (Date.now() < nextPreviewAt) {
-          previewTimer = setTimeout(() => {
-            previewTimer = undefined;
-            try {
-              publishPreview();
-            } catch {
-              fail("Cannot update Codex preview. Task status unknown.");
-            }
-          }, nextPreviewAt - Date.now());
-          return;
-        }
-        const output = formatOutput();
-        if (!nextPreviewAt && !output.length) return;
-        nextPreviewAt = Date.now() + 1_000;
-        input.onText(output);
-      }
-
       function fail(text: string) {
         if (settled) return;
         finish({ status: "interrupted", text });
@@ -1003,7 +960,7 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
       controller.signal.addEventListener(
         "abort",
         () => {
-          clearTimeout(previewTimer);
+          cancelPreview();
           for (const interaction of interactions.values()) clearTimeout(interaction.timer);
           interactions.clear();
           if (settled) return;
@@ -1601,22 +1558,12 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
         interactions.clear();
         clearTimeout(interruptTimer);
         clearTimeout(errorTimer);
-        clearTimeout(previewTimer);
+        cancelPreview();
         rpc.close();
         tasks.delete(input.taskId);
       }
     },
-    async respond(taskId, id, answer) {
-      return tasks.get(taskId)?.respond?.(id, answer) ?? false;
-    },
-    steer(taskId, prompt, attachments) {
-      const steer = tasks.get(taskId)?.steer;
-      if (!steer)
-        return Promise.reject(
-          new AgentError("Codex has no active turn. Input not sent; resend to continue."),
-        );
-      return steer(prompt, attachments);
-    },
+    ...createTaskControls(tasks, "Codex"),
     disconnect(taskId) {
       if (taskId !== undefined) tasks.get(taskId)?.controller.abort("disconnect");
       else {
@@ -1624,9 +1571,6 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
         for (const entry of pendingModelCatalogs.values()) entry.controller.abort("disconnect");
         for (const entry of pendingModelConfigs.values()) entry.controller.abort("disconnect");
       }
-    },
-    interrupt(taskId) {
-      tasks.get(taskId)?.controller.abort();
     },
   };
 }

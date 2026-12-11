@@ -8,7 +8,7 @@ import {
   exportPrefix,
   parseCodexOutput,
   visibleCodexText,
-} from "../src/agents/codex-output.js";
+} from "../src/agents/codex/output.js";
 import { readOutgoingAttachment } from "../src/core/attachments.js";
 import { sendFeishuAttachment } from "../src/im/plugins/feishu/attachments.js";
 import { sendTelegramAttachment } from "../src/im/plugins/telegram/attachments.js";

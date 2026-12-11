@@ -1,12 +1,7 @@
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
-import {
-  createJSONRPCErrorResponse,
-  createJSONRPCSuccessResponse,
-  JSONRPCClient,
-  type JSONRPCRequest,
-} from "json-rpc-2.0";
+import { createJSONRPCErrorResponse, JSONRPCClient, type JSONRPCRequest } from "json-rpc-2.0";
 import { z } from "zod";
-import { tellrunVersion } from "../updates.js";
+import { rpcClientInfo, toRpcResponse } from "../../utils/rpc.js";
 
 const rpcMessageSchema = z.object({
   jsonrpc: z.string().nullish(),
@@ -117,16 +112,7 @@ export function createAgyRpc(
           handlers.onNotification?.(parsed);
         } catch {}
       } else if (parsed.id != null) {
-        client.receive(
-          parsed.error != null
-            ? createJSONRPCErrorResponse(
-                parsed.id,
-                parsed.error.code,
-                parsed.error.message ?? "",
-                "agy",
-              )
-            : createJSONRPCSuccessResponse(parsed.id, parsed.result),
-        );
+        client.receive(toRpcResponse(parsed.id, parsed, "agy"));
       }
     }
   });
@@ -166,7 +152,7 @@ export function createAgyRpc(
         "initialize",
         {
           protocolVersion: 1,
-          clientInfo: { name: "tellrun", title: "Tellrun", version: tellrunVersion },
+          clientInfo: rpcClientInfo,
           clientCapabilities: {},
         },
         30_000,

@@ -1,7 +1,7 @@
 import { type AgentType, agentDefinitions, type Config, configuredAgents } from "../config.js";
 import { type Agent, AgentError, type AgentRegistry } from "../core/types.js";
-import { createAgyAgent } from "./agy.js";
-import { createCodexAgent } from "./codex.js";
+import { createAgyAgent } from "./agy/index.js";
+import { createCodexAgent } from "./codex/index.js";
 
 export function createAgent(type: AgentType, path: string): Promise<Agent> {
   switch (type) {

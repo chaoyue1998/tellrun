@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import which from "which";
 import { z } from "zod";
-import { isImEnv } from "./im/registry.js";
+import { createChildProcessEnv } from "./utils/cli.js";
 
 export const tellrunVersion = z
   .string()
@@ -78,11 +78,7 @@ export type UpgradeOutcome =
 const execFileAsync = promisify(execFile);
 
 function buildNpmEnv(proxyUrl: string | undefined, execPath: string): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = Object.fromEntries(
-    Object.entries(process.env).filter(
-      ([key]) => !isImEnv(key) && !/^(TELLRUN_|NOTIFY_SOCKET$|INVOCATION_ID$)/.test(key),
-    ),
-  );
+  const env = createChildProcessEnv(process.env);
   env.PATH = [dirname(execPath), env.PATH].filter(Boolean).join(delimiter);
   if (proxyUrl === "") {
     delete env.http_proxy;

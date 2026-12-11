@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
-import type { AgentAttachment } from "../core/types.js";
+import type { AgentAttachment } from "../../core/types.js";
 
 const output = z.strictObject({ reply: z.string(), deliverFiles: z.array(z.string()) });
 

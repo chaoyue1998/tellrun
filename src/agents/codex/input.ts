@@ -1,15 +1,8 @@
-import type { AgentAttachment } from "../core/types.js";
+import type { AgentAttachment } from "../../core/types.js";
+import { formatPromptWithAttachments } from "../../utils/input.js";
 
 export function createCodexInput(prompt: string, attachments: AgentAttachment[] = []) {
-  const text = attachments.length
-    ? [
-        prompt.trim() || "files：",
-        ...attachments.map(
-          (attachment) =>
-            `- ${JSON.stringify(attachment.name)} (${attachment.kind}): ${JSON.stringify(attachment.path)}`,
-        ),
-      ].join("\n")
-    : prompt;
+  const text = formatPromptWithAttachments(prompt, attachments, "files：");
   return [
     { type: "text" as const, text, text_elements: [] },
     ...attachments

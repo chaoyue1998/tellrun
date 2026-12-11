@@ -7,6 +7,20 @@ import { isImEnv } from "../im/registry.js";
 
 let shellEnvPromise: Promise<NodeJS.ProcessEnv | null> | undefined;
 
+export function createChildProcessEnv(
+  source: NodeJS.ProcessEnv,
+  excludedKeys: readonly string[] = [],
+): NodeJS.ProcessEnv {
+  return Object.fromEntries(
+    Object.entries(source).filter(
+      ([key]) =>
+        !isImEnv(key) &&
+        !/^(TELLRUN_|NOTIFY_SOCKET$|INVOCATION_ID$)/.test(key) &&
+        !excludedKeys.includes(key),
+    ),
+  );
+}
+
 function quoteShellArg(value: string, shell: string) {
   if (basename(shell) === "fish") {
     return `'${value.replaceAll("\\", "\\\\").replaceAll("'", "\\'")}'`;
@@ -37,7 +51,7 @@ function readUserShellEnv(): Promise<NodeJS.ProcessEnv | null> {
   return shellEnvPromise;
 }
 
-export async function loadAgentEnv(agentName: string): Promise<{
+async function loadAgentEnv(agentName: string): Promise<{
   env: NodeJS.ProcessEnv;
   unavailableReason?: string;
 }> {
@@ -54,13 +68,19 @@ export async function loadAgentEnv(agentName: string): Promise<{
       unavailableReason = `${agentName} is unavailable: failed to load the user shell environment. Check your shell startup scripts for errors or prompts, then restart Tellrun.`;
     }
   }
-  env = Object.fromEntries(
-    Object.entries(env).filter(
-      ([key]) =>
-        !isImEnv(key) &&
-        !/^(TELLRUN_|CODEX_PATH$|AGY_PATH$|NOTIFY_SOCKET$|INVOCATION_ID$)/.test(key),
-    ),
-  );
+  env = createChildProcessEnv(env, ["CODEX_PATH", "AGY_PATH"]);
   env.PATH = [env.PATH, dirname(process.execPath)].filter(Boolean).join(delimiter);
   return unavailableReason ? { env, unavailableReason } : { env };
+}
+
+export async function probeAgentCli(command: string, agentName: string) {
+  const { env, unavailableReason } = await loadAgentEnv(agentName);
+  const { stdout } = unavailableReason
+    ? { stdout: "" }
+    : await promisify(execFile)(command, ["--version"], {
+        timeout: 5_000,
+        maxBuffer: 4_096,
+        env,
+      });
+  return { env, unavailableReason, versionOutput: stdout };
 }

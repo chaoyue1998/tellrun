@@ -1,6 +1,11 @@
-import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import type { AgentInteraction } from "../core/types.js";
+import type { AgentInteraction } from "../../core/types.js";
+import {
+  checkInteractionSize,
+  createApprovalInteraction,
+  noApprovalOptionsError,
+  unsupportedInteraction,
+} from "../../utils/interaction.js";
 
 export const fileChangesSchema = z.array(
   z.object({
@@ -36,15 +41,7 @@ export function parseCodexInteraction(
       fileReview?: { itemId: string; changes: string };
     }
   | { error: string; unsupported?: true } {
-  const interaction: AgentInteraction = {
-    id: randomUUID(),
-    kind: "approval",
-    text: "",
-    expiresAt: null,
-    blocking: true,
-    choices: [],
-    questions: [],
-  };
+  const interaction = createApprovalInteraction();
   const approvals = new Map<string, CodexApprovalResponse>();
   let fileReview: { itemId: string; changes: string } | undefined;
   function offer(id: string, label: string, result: Record<string, unknown>, approved: boolean) {
@@ -218,15 +215,12 @@ export function parseCodexInteraction(
       allowText: question.isOther || !question.options?.length,
     }));
   } else {
-    return {
-      error: "Unsupported request. Handle locally before sending a new message.",
-      unsupported: true,
-    };
+    return unsupportedInteraction();
   }
-  if (JSON.stringify(interaction).length > 64_000)
-    return { error: "Request too large. Handle locally before sending a new message." };
+  const sizeError = checkInteractionSize(interaction);
+  if (sizeError) return sizeError;
   if (interaction.kind === "approval" && !interaction.choices.length)
-    return { error: "No supported approval options. Handle locally before sending a new message." };
+    return { error: noApprovalOptionsError };
   return {
     request: interaction,
     approvals,
