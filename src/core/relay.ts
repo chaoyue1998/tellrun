@@ -238,14 +238,16 @@ export function createRelayService(options: {
   }
 
   return {
-    async handleMessage(message: IncomingMessage) {
+    async handleMessage(incoming: IncomingMessage) {
       if (stopping) throw new Error("Service stopping. Message not accepted.");
       let controlQuery: (() => Promise<void>) | undefined;
       let interruptedTask: { id: number; agentId: string } | undefined;
-      const reply = options.state.accept(message, (channel) => {
+      const reply = options.state.accept(incoming, (channel, content) => {
+        const message = { ...incoming, content };
         const currentAgent = options.agents.resolve(channel.agent);
         const capabilities = options.state.capabilitiesFor(channel.platform);
-        const { attachments: attachmentMode, buttons } = capabilities;
+        const attachmentMode = capabilities.attachments;
+        const hasMenus = capabilities.choices !== "none";
         const selectedTask = options.state.sessionTask(channel.id);
         const busyElsewhere = selectedTask !== undefined && selectedTask.channelId !== channel.id;
         const task = busyElsewhere ? undefined : selectedTask;
@@ -400,7 +402,7 @@ export function createRelayService(options: {
               const target = message.content.args.trim().toLowerCase();
               if (!target) {
                 const available = availableAgents();
-                if (!buttons)
+                if (!hasMenus)
                   return `Use /agent <name>. Available agents: ${available.map((item) => item.id).join(", ")}.`;
                 options.state.openMenu(channel.id, "agent", available);
                 return;
@@ -431,8 +433,8 @@ export function createRelayService(options: {
             case "cron":
               return options.state.handleCron(channel.id, message.content.args);
             case "model": {
-              if (!buttons) return "Model selection requires interactive buttons on this channel.";
-              if (message.content.args) return "Use /model to choose a model with the buttons.";
+              if (!hasMenus) return "Model selection is unavailable on this channel.";
+              if (message.content.args) return "Use /model to choose a model from the menu.";
               const menu = options.state.openMenu(channel.id, "model");
               if (menu) {
                 controlQuery = async () => {
@@ -449,8 +451,7 @@ export function createRelayService(options: {
               return;
             }
             case "permissions":
-              if (!buttons)
-                return "Permission selection requires interactive buttons on this channel.";
+              if (!hasMenus) return "Permission selection is unavailable on this channel.";
               options.state.openMenu(channel.id, "permissions", currentAgent.permissionModes);
               return;
             case "status": {
@@ -541,15 +542,15 @@ export function createRelayService(options: {
               controlQuery = async () => options.restart?.();
               return "Tellrun restarted. Configuration reloaded; session and task state preserved.";
             case "cwd": {
-              if (!buttons)
+              if (!hasMenus)
                 return `Directory: ${channel.cwd}\nUse /cwd /absolute/path to change directory.`;
               const query = options.state.openList(channel.id, "cwd");
               if (query) controlQuery = () => loadListPage(query);
               return;
             }
             case "list": {
-              if (!buttons)
-                return "Session browsing requires interactive buttons. Use /new to start a session.";
+              if (!hasMenus)
+                return "Session browsing is unavailable on this channel. Use /new to start a session.";
               if (message.content.args) return "Use /list without arguments.";
               const query = options.state.openList(channel.id, "session");
               if (query) controlQuery = () => loadListPage(query);
@@ -636,6 +637,8 @@ export function createRelayService(options: {
               return "Unknown command. See /help.";
           }
         }
+        if (message.content.type === "unsupported" && message.content.reason)
+          return message.content.reason;
         if (message.content.type !== "text" && message.content.type !== "attachments")
           return attachmentMode === "none"
             ? "Send text. See /help."

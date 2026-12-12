@@ -1,12 +1,19 @@
 import { maxAttachmentBytes } from "./attachments.js";
-import { type Agent, type AgentOption, type ImCapabilities, listPageSize } from "./types.js";
+import {
+  type Agent,
+  type AgentOption,
+  type ImCapabilities,
+  type IncomingMessage,
+  listPageSize,
+  type MessageId,
+} from "./types.js";
 
 interface ChatCommand {
   command: string;
   description: string;
   args?: string;
   textOnlyArgs?: string;
-  requiresButtons?: boolean;
+  requiresMenu?: boolean;
 }
 
 const commands: readonly ChatCommand[] = [
@@ -14,8 +21,8 @@ const commands: readonly ChatCommand[] = [
   { command: "new", args: "[name]", description: "Create and select a new session" },
   {
     command: "list",
-    requiresButtons: true,
-    description: `Browse sessions, ${listPageSize} per page. Tap to switch.`,
+    requiresMenu: true,
+    description: `Browse and switch sessions, ${listPageSize} per page.`,
   },
   {
     command: "cwd",
@@ -33,12 +40,12 @@ const commands: readonly ChatCommand[] = [
   { command: "interrupt", description: "Interrupt the current task" },
   {
     command: "model",
-    requiresButtons: true,
+    requiresMenu: true,
     description: "Select model and reasoning effort for future tasks",
   },
   {
     command: "permissions",
-    requiresButtons: true,
+    requiresMenu: true,
     description: "Select the permission mode for future tasks",
   },
   { command: "cron", description: "List, create, enable, disable, or delete scheduled tasks" },
@@ -52,11 +59,28 @@ export function isChatCommand(name: string | undefined) {
   return commands.some(({ command }) => command === name);
 }
 
-function availableCommands({ buttons }: Pick<ImCapabilities, "buttons">) {
-  return commands.filter((command) => buttons || !command.requiresButtons);
+export function parseChatText(
+  text: string,
+  replyToMessageId: MessageId | undefined,
+  choices: ImCapabilities["choices"],
+): IncomingMessage["content"] {
+  const command = text.match(/^\/(\w+)(?:\s+([\s\S]*))?$/u);
+  const name = command?.[1];
+  if (
+    name &&
+    (replyToMessageId === undefined ||
+      isChatCommand(name) ||
+      (choices === "numbered" && name === "pick"))
+  )
+    return { type: "command", name, args: command?.[2]?.trim() ?? "" };
+  return { type: "text", text, ...(replyToMessageId !== undefined && { replyToMessageId }) };
 }
 
-export function commandMenu(capabilities: Pick<ImCapabilities, "buttons">) {
+function availableCommands({ choices }: Pick<ImCapabilities, "choices">) {
+  return commands.filter((command) => choices !== "none" || !command.requiresMenu);
+}
+
+export function commandMenu(capabilities: Pick<ImCapabilities, "choices">) {
   return availableCommands(capabilities).map(({ command, description }) => ({
     command,
     description,
@@ -64,18 +88,18 @@ export function commandMenu(capabilities: Pick<ImCapabilities, "buttons">) {
 }
 
 export function formatCommandHelp(
-  capabilities: Pick<ImCapabilities, "attachments" | "buttons">,
+  capabilities: Pick<ImCapabilities, "attachments" | "choices">,
   agent: Pick<Agent, "name" | "unavailableReason">,
   agents: readonly AgentOption[],
 ) {
-  const { attachments, buttons } = capabilities;
+  const { attachments, choices } = capabilities;
   const input =
     attachments === "none"
       ? `Send text to ${agent.name}.`
       : `Send text, photos, or files to ${agent.name} (up to ${maxAttachmentBytes / 1024 ** 2} MB per attachment). ${attachments === "caption" ? "Add a caption to describe your task." : "Send instructions in a separate text message."}`;
   const lines = availableCommands(capabilities).map(
     ({ command, args, textOnlyArgs, description }) => {
-      const usage = buttons ? args : (textOnlyArgs ?? args);
+      const usage = choices !== "none" ? args : (textOnlyArgs ?? args);
       const label =
         command === "agent"
           ? `${description} (${agents.map((agent) => agent.id).join(", ")})`
@@ -89,6 +113,9 @@ export function formatCommandHelp(
       ? "Use /agent to choose an available agent."
       : `${input} New messages add to the running task in the selected session.`,
     ...lines,
+    ...(choices === "numbered"
+      ? ["/pick <code> <answer> — Choose a menu option or answer a request"]
+      : []),
     "Changing directories starts a new session. Tasks run concurrently.",
   ].join("\n");
 }

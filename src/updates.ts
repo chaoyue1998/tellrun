@@ -7,10 +7,7 @@ import { promisify } from "node:util";
 import which from "which";
 import { z } from "zod";
 import { createChildProcessEnv } from "./utils/cli.js";
-
-export const tellrunVersion = z
-  .string()
-  .parse(JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version);
+import { tellrunVersion } from "./version.js";
 
 const registryUrl = "https://registry.npmjs.org/-/package/tellrun/dist-tags";
 const releaseVersion = z

@@ -47,7 +47,7 @@ test("setup subscribes to menu clicks and writes a two-level Feishu command menu
   }
   assert.deepEqual(
     commands.map((item) => item.event_key).sort(),
-    commandMenu({ buttons: true })
+    commandMenu({ choices: "buttons" })
       .map((item) => item.command)
       .filter((name) => name !== "start")
       .sort(),

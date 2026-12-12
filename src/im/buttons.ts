@@ -1,5 +1,6 @@
+import { menuPage } from "../core/choices.js";
 import type { CoreState } from "../core/state.js";
-import { type IncomingMessage, listPageSize, type MessageId } from "../core/types.js";
+import type { IncomingMessage, MessageId } from "../core/types.js";
 import { truncateText } from "../utils/text.js";
 
 type Reply = NonNullable<ReturnType<CoreState["claimReply"]>>;
@@ -62,8 +63,7 @@ export function replyButtons(reply: Reply): Button[][] {
   const now = Date.now();
   const list = reply.sessionMenu ?? reply.cwdMenu;
   if (list && list.expiresAt > now) {
-    const offset = reply.cwdMenu ? list.page * listPageSize : 0;
-    const options = list.options.slice(offset, offset + listPageSize);
+    const { offset, options, pages } = menuPage(list);
     const rows = options.map((option, index) => {
       const label = truncateButtonLabel(
         option.label,
@@ -85,8 +85,6 @@ export function replyButtons(reply: Reply): Button[][] {
       data: `${reply.cwdMenu ? "d" : "l"}:${list.id}:${page}`,
     });
     if (list.page > 0) navigation.push(pageButton("‹ Previous", list.page - 1));
-    const pages =
-      reply.sessionMenu?.cursors.length ?? Math.ceil(list.options.length / listPageSize);
     if (list.page + 1 < pages) navigation.push(pageButton("Next ›", list.page + 1));
     if (navigation.length) rows.push(navigation);
     return rows;

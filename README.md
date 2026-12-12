@@ -4,7 +4,7 @@
 
 # Tellrun
 
-Tellrun connects a private Telegram or Feishu (Lark) chat to OpenAI Codex CLI or Antigravity CLI on your server. Send tasks and attachments, approve actions, and read replies as they stream in.
+Tellrun connects private chats on Telegram, Feishu (Lark), and WeChat ClawBot to OpenAI Codex CLI or Antigravity CLI on your server. Send tasks and attachments, approve actions, and read results in chat.
 
 **English** | [简体中文](https://github.com/chaoyue1998/tellrun/blob/main/README.zh-CN.md)
 
@@ -12,12 +12,12 @@ Tellrun connects a private Telegram or Feishu (Lark) chat to OpenAI Codex CLI or
 
 ## Features
 
-- Send **images and files** with a task or add them while it runs. Telegram accepts task instructions in attachment captions. For a standalone screenshot, photo, or file in Feishu, send instructions in a separate message.
-- Manage **sessions** with `/cwd` to choose a project, `/new` to start a named session, and the buttons in `/list` to resume one.
-- Read **live Markdown replies** with headings, lists, tables, and code blocks. Replies update in place while you send commands or add instructions.
+- Send **images and files** with a task or add them while it runs. Telegram accepts task instructions in attachment captions. For a standalone screenshot, photo, or file in Feishu or WeChat, send instructions in a separate message.
+- Manage **sessions** with `/cwd` to choose a project, `/new` to start a named session, and `/list` to resume one.
+- Read **task replies** as live Markdown on Telegram and Feishu or in numbered parts on WeChat for long results. Send commands or add instructions while tasks run.
 - Use **task controls** to check status and recent results, interrupt a task, and continue the conversation. Tellrun keeps session and task state across restarts.
 - Create **scheduled tasks** with `/cron` using five-field cron expressions. Schedules use the server’s time zone and deliver results in chat.
-- Handle **approvals and questions** in chat. Use buttons to approve commands, file changes, and permissions. Choose an answer or reply to the question message. Tellrun submits the answers once every question has a response.
+- Handle **approvals and questions** in chat. Use buttons or numbered choices in WeChat to approve commands, file changes, and permissions. Choose an answer or reply to the question message. Tellrun submits the answers once every question has a response.
 
 ## Install and connect a bot
 
@@ -44,6 +44,17 @@ npm install -g tellrun
 tellrun setup
 ```
 
+### 3. Connect WeChat ClawBot
+
+Select **WeChat (ClawBot)** in `tellrun setup`. Scan the QR code in the terminal with your own WeChat account and confirm on your phone. If WeChat displays a verification code, enter it in the terminal. Once the service starts, send `/help` to ClawBot. Tellrun connects directly to Tencent iLink and accepts private messages only from the scanning account. If the login expires, run setup again, scan a new code and restart the service. You can keep saved credentials during a temporary outage.
+
+- **Menus**. Send a number such as `2` when only one ordinary menu is open and no requests are pending. With no menu or request open, numbers are ordinary messages.
+- **Approvals and questions**. Quote the prompt and reply with an option number, or send `/pick a1b2c3d4 2` using the code in that prompt. For free-form questions, replace the number with your answer. Use the same explicit selection for `/permissions` or when several menus are open. If WeChat omits the quote details, use `/pick`.
+- **Paging**. Quote the current page and reply with `next` or `prev`, or send `/pick a1b2c3d4-1 next`. Each page and question has its own code.
+- **Voice tasks**. Tellrun uses transcripts provided by WeChat as task instructions. Type commands, menu choices and approvals. If no transcript is available, Tellrun asks you to resend the message as text.
+- **Progress and results**. When available, the typing indicator stays active while an agent works and stops when all tasks are waiting for input. Long replies are numbered, preserving indentation and diff markers inside code blocks.
+- **Images and files**. Send or receive attachments up to 20 MB each. WeChat delivers attachments as separate messages.
+
 ## Chat commands
 
 | Command                  | Purpose                                                                   |
@@ -62,15 +73,15 @@ tellrun setup
 
 ### Session management
 
-Each agent stores its own sessions. Creating or switching sessions preserves your current model and permission settings. You can use `/new`, `/list`, `/cwd`, and their buttons while tasks run. Switch to an idle session and send a message to start another task, even in the same directory. To add instructions to a running task or interrupt it, select its session in the chat that started it.
+Each agent stores its own sessions. Creating or switching sessions within a directory preserves your current model and permission settings. You can use `/new`, `/list`, `/cwd`, and their menus while tasks run. Switch to an idle session and send a message to start another task, even in the same directory. To add instructions to a running task or interrupt it, select its session in the chat that started it.
 
-- Use `/cwd` to **choose a directory** from the active agent’s session history. Each directory appears once, with the current one marked ✓ and listed first. Codex excludes archived and subagent sessions and orders the other directories by their most recent session update. Browse 10 directories per page with Previous and Next in the same message. Choosing a different directory starts a new session. Choosing the current one keeps your session. You can also enter `/cwd /absolute/path`. The list expires after 10 minutes and works while tasks run. Selecting a deleted or inaccessible directory displays an error.
-- Use `/list` to **browse and switch sessions** whose working directory exactly matches the current one. The list includes sessions created by Tellrun and other clients of the active agent. Codex lists the most recently updated sessions first and excludes archived and subagent sessions. Each page shows up to 10 sessions. Previous and Next update the page number and list in the same message. Tap a session to switch. A ✓ marks the current session. The paging buttons expire after 10 minutes. Send `/list` again to refresh the list.
+- Use `/cwd` to **choose a directory** from the active agent’s session history. Each directory appears once, with the current one marked ✓ and listed first. Codex excludes archived and subagent sessions and orders the other directories by their most recent session update. Browse 10 directories per page. Choosing a different directory starts a new session. Choosing the current one keeps your session. You can also enter `/cwd /absolute/path`. The list expires after 10 minutes and works while tasks run. Selecting a deleted or inaccessible directory displays an error.
+- Use `/list` to **browse and switch sessions** whose working directory exactly matches the current one. The list includes sessions created by Tellrun and other clients of the active agent. Codex lists the most recently updated sessions first and excludes archived and subagent sessions. Each page shows up to 10 sessions. Choose a session to switch. A ✓ marks the current session. The menu expires after 10 minutes. Send `/list` again to refresh the list.
 - **Create a session** with `/new [name]`, which also selects it.
 - **Wait for confirmation** after creating or switching sessions before sending a task. If you’re unsure whether a session was created, check `/list` before retrying.
 - **Control tasks** with `/interrupt` to stop the selected session’s task while other sessions continue. `/status` lists other active tasks with the session names used in `/list`. `/last` shows results for the selected session.
 - Ask Codex to send an image or exported file to receive it in the originating chat. Tellrun retries rate-limited uploads in the background. Use `/last` to check delivery.
-- **Follow concurrent tasks** through their separate progress messages, which update in turn. Results and approvals identify the task and session. Telegram attachments carry the same label. Feishu sends attachments as separate messages in the originating chat. Running tasks keep their directory, model, permissions, and output destination when you switch sessions.
+- **Follow concurrent tasks** in chat. Results and approvals identify the task and session. Telegram attachments carry the same label. Feishu and WeChat send attachments as separate messages in the originating chat. Running tasks keep their directory, model, permissions, and output destination when you switch sessions.
 
 ### Scheduled tasks
 
@@ -128,7 +139,11 @@ The following settings live in `~/.tellrun/config.json`.
 
 | Parameter               | Type                               | Requirement or default                                       | Description                                                                                                                                       |
 | ----------------------- | ---------------------------------- | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `enabledIms`            | Array of plugin IDs                | Required unless `TELLRUN_IMS` is set                         | Select at least one plugin. `["telegram", "feishu"]` enables both. `TELLRUN_IMS=telegram,feishu` takes precedence.                                |
+| `enabledIms` | Array of plugin IDs | Required unless `TELLRUN_IMS` is set | Enable one or more of `telegram`, `feishu`, and `weixin`. `TELLRUN_IMS=telegram,feishu,weixin` takes precedence. |
+| `im.weixin.botId` | String | Required for WeChat | The `ilink_bot_id` from QR setup. Override with `WEIXIN_BOT_ID`. |
+| `im.weixin.ownerId` | String | Required for WeChat | The scanning account’s `ilink_user_id`. Override with `WEIXIN_OWNER_ID`. |
+| `im.weixin.token` | String | Required for WeChat | The `bot_token` from QR setup. Override with `WEIXIN_BOT_TOKEN`. |
+| `im.weixin.baseUrl` | String | Defaults to `https://ilinkai.weixin.qq.com` | The API origin returned at login. Override with `WEIXIN_BASE_URL`. |
 | `im.feishu.appId`       | String                             | Required for Feishu                                          | App ID from QR setup. Override with `FEISHU_APP_ID`.                                                                                              |
 | `im.feishu.appSecret`   | String                             | Required for Feishu                                          | App Secret from QR setup. Override with `FEISHU_APP_SECRET`.                                                                                      |
 | `im.feishu.ownerOpenId` | String                             | Required for Feishu                                          | Authorized user’s Open ID for this app. Override with `FEISHU_OWNER_OPEN_ID`.                                                                     |

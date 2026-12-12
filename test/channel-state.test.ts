@@ -72,7 +72,7 @@ test("a text-only channel can answer an approval and receive its final task resu
   const state = persistentState(() => ({
     markdownLimit: 2000,
     attachments: "none",
-    buttons: false,
+    choices: "none",
     editMessages: false,
   }))();
   const channel = { platform: "text", accountId: "bot", userId: "owner", chatId: "chat" };

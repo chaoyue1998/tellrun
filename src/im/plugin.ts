@@ -21,12 +21,15 @@ export interface ImContext {
   state: Pick<
     CoreState,
     | "channelId"
+    | "pollingState"
+    | "savePollCursor"
     | "confirmUpdates"
     | "pendingDrafts"
     | "recordPreview"
     | "replyRetryAt"
     | "reply"
     | "activeTasks"
+    | "hasWorkingTask"
   >;
 }
 
@@ -52,6 +55,8 @@ export interface ImConnection {
   start(): Promise<void>;
   stop(): void | Promise<void>;
   prepareAttachments: AttachmentLoader;
+  /** Avoid claiming queued replies while a connection is temporarily paused. */
+  canDeliver?(): boolean;
   deliver(reply: ImReply): Promise<MessageId>;
   /** Unclassified exceptions stop the service. A disconnected source keeps its pending reply. */
   classifyDeliveryError?(error: unknown, reply: ImReply): ImDeliveryFailure | undefined;

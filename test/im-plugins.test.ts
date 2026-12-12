@@ -18,7 +18,7 @@ const example = {
   id: "example",
   label: "Example",
   schema,
-  capabilities: { markdownLimit: 1000, attachments: "none", buttons: false, editMessages: false },
+  capabilities: { markdownLimit: 1000, attachments: "none", choices: "none", editMessages: false },
   secretFields: ["key", "EXAMPLE_KEY"],
   envPrefix: "EXAMPLE_",
   readEnv: (env: NodeJS.ProcessEnv) =>

@@ -62,6 +62,8 @@ export const stateSchema = z
         accountId: z.string(),
         chatId: z.string(),
         userId: z.string(),
+        pollCursor: z.string().optional(),
+        replyContext: z.string().optional(),
         cwd: z.string().min(1),
         agent: z.string().min(1),
         agentStates: z.record(z.string().min(1), agentSelectionSchema),

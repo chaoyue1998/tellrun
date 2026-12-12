@@ -10,18 +10,46 @@ import type { Agent } from "../src/core/types.js";
 import { imPlugins } from "../src/im/registry.js";
 import { startImPlugins } from "../src/im/runtime.js";
 
-test("both IMs run tasks and deliver to the originating chat while Telegram is rate-limited", async (t) => {
+test("each IM delivers to its own chat while Telegram is rate-limited", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
   const unexpected = () => assert.fail("unexpected SDK or agent operation");
   const pollingEnded = Promise.withResolvers<void>();
   const telegramLimited = Promise.withResolvers<void>();
   const telegramSent = Promise.withResolvers<void>();
   const feishuSent = Promise.withResolvers<void>();
+  const weixinReady = Promise.withResolvers<void>();
+  const weixinSent = Promise.withResolvers<void>();
+  const weixinReplies: { to_user_id: string; context_token: string; item_list: unknown[] }[] = [];
   const feishuHandler =
     Promise.withResolvers<NonNullable<Parameters<LarkChannel["on"]>[0]["message"]>>();
   const telegramReplies: { chat: string; payload: string }[] = [];
   const feishuReplies: { chat: string; payload: string }[] = [];
   const prompts: string[] = [];
+  t.mock.method(globalThis, "fetch", async (url: URL, init: RequestInit) => {
+    const body = JSON.parse(String(init.body));
+    if (url.pathname === "/ilink/bot/getupdates") {
+      if (body.get_updates_buf === "next") {
+        await pollingEnded.promise;
+        return Response.json({ msgs: [] });
+      }
+      await weixinReady.promise;
+      return Response.json({
+        get_updates_buf: "next",
+        msgs: [
+          {
+            message_id: 1,
+            message_type: 1,
+            from_user_id: "wx-owner",
+            context_token: "context",
+            item_list: [{ type: 1, text_item: { text: "weixin task" } }],
+          },
+        ],
+      });
+    }
+    weixinReplies.push(body.msg);
+    weixinSent.resolve();
+    return Response.json({ ret: 0, message_id: 12 });
+  });
 
   t.mock.method(Api.prototype, "getMe", async () => ({
     id: 555,
@@ -139,10 +167,16 @@ test("both IMs run tasks and deliver to the originating chat while Telegram is r
   const runtime = startImPlugins({
     plugins: imPlugins,
     config: {
-      enabledIms: ["telegram", "feishu"],
+      enabledIms: ["telegram", "feishu", "weixin"],
       im: {
         telegram: { token: "555:test", ownerId: 44 },
         feishu: { appId: "cli_test", appSecret: "test", ownerOpenId: "ou_owner", domain: "feishu" },
+        weixin: {
+          botId: "wx-bot",
+          ownerId: "wx-owner",
+          token: "test",
+          baseUrl: "https://ilinkai.weixin.qq.com",
+        },
       },
     },
     logger: pino({ level: "silent" }),
@@ -170,6 +204,12 @@ test("both IMs run tasks and deliver to the originating chat while Telegram is r
     };
     await receive(message);
     await feishuSent.promise;
+    weixinReady.resolve();
+    await weixinSent.promise;
+    assert.equal(weixinReplies.length, 1);
+    assert.equal(weixinReplies[0]?.to_user_id, "wx-owner");
+    assert.equal(weixinReplies[0]?.context_token, "context");
+    assert.match(JSON.stringify(weixinReplies[0]?.item_list), /result for weixin task/);
     assert.equal(telegramReplies.length, 1);
     assert.equal(
       state.replyRetryAt({ platform: "telegram", accountId: "555" }),
@@ -177,7 +217,7 @@ test("both IMs run tasks and deliver to the originating chat while Telegram is r
     );
     t.mock.timers.tick(60_000);
     await telegramSent.promise;
-    assert.deepEqual(prompts, ["telegram task", "feishu task"]);
+    assert.deepEqual(prompts, ["telegram task", "feishu task", "weixin task"]);
     assert.deepEqual(
       telegramReplies.map((r) => r.chat),
       ["44", "44"],
@@ -205,8 +245,9 @@ test("both IMs run tasks and deliver to the originating chat while Telegram is r
     deadline.abort();
     runtime.stop();
     relay.stop();
+    weixinReady.resolve();
     pollingEnded.resolve();
     await Promise.all([runtime.done, relayDone]);
   }
-  assert.equal(pendingReplies, 0, "both successful SDK sends were acknowledged");
+  assert.equal(pendingReplies, 0, "all successful sends were acknowledged");
 });

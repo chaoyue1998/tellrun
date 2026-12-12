@@ -23,7 +23,7 @@ import { manageService } from "./service.js";
 import { requireAnswer } from "./setup-prompts.js";
 import { writeJson } from "./storage/json.js";
 import { uninstall } from "./uninstall.js";
-import { tellrunVersion } from "./updates.js";
+import { tellrunVersion } from "./version.js";
 
 const program = new Command()
   .name("tellrun")

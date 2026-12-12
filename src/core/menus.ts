@@ -1,8 +1,10 @@
+import { type MenuOptions, numberedMenu } from "./choices.js";
 import type { State } from "./schema.js";
 import type {
   AgentModel,
   AgentOption,
   AgentSessionPage,
+  ImCapabilities,
   IncomingMessage,
   MessageId,
 } from "./types.js";
@@ -10,7 +12,7 @@ import { listPageSize } from "./types.js";
 
 export function createMenus(context: {
   read: () => Pick<State, "channels" | "outbox">;
-  canEdit: (platform: string) => boolean;
+  capabilitiesFor: (platform: string) => ImCapabilities;
   update: <T>(action: () => T) => T;
   switchAgent: (
     channelId: number,
@@ -32,6 +34,12 @@ export function createMenus(context: {
     >,
   ) => void;
 }) {
+  function menuText(platform: string, heading: string, menu: MenuOptions, allowDirect = true) {
+    return context.capabilitiesFor(platform).choices === "numbered"
+      ? `${heading}\n\n${numberedMenu(menu, allowDirect)}`
+      : heading;
+  }
+
   function closeMenu(
     channelId: number,
     key: "permissionMenu" | "modelMenu" | "agentMenu" | "sessionMenu" | "cwdMenu",
@@ -51,7 +59,7 @@ export function createMenus(context: {
           reply.sessionMenuId !== menu.id &&
           reply.cwdMenuId !== menu.id,
       );
-    if (context.canEdit(channel.platform))
+    if (context.capabilitiesFor(channel.platform).editMessages)
       for (const message of menu.messages)
         if (message.messageId !== keepMessageId)
           context.enqueueReply(channelId, message.text, { messageId: message.messageId });
@@ -62,11 +70,12 @@ export function createMenus(context: {
     const channel = context.read().channels.find((item) => item.id === channelId);
     const menu = kind === "session" ? channel?.sessionMenu : channel?.cwdMenu;
     if (!channel || !menu) return;
-    const text =
+    const heading =
       kind === "cwd"
-        ? `Directory: ${channel.cwd}\nDirectories · Page ${menu.page + 1}/${Math.ceil(menu.options.length / listPageSize)}\nTap a directory to switch and start a new session.\nUse /cwd /absolute/path to enter another directory.`
-        : `Sessions · Page ${menu.page + 1}\n${menu.options.length ? "Tap a session to switch." : "No sessions on this page. Go back or refresh with /list."}`;
-    if (!context.canEdit(channel.platform)) menu.messages = [];
+        ? `Directory: ${channel.cwd}\nDirectories · Page ${menu.page + 1}/${Math.ceil(menu.options.length / listPageSize)}\nChoose a directory to switch and start a new session.\nUse /cwd /absolute/path to enter another directory.`
+        : `Sessions · Page ${menu.page + 1}\n${menu.options.length ? "Choose a session to switch." : "No sessions on this page. Go back or refresh with /list."}`;
+    const text = menuText(channel.platform, heading, menu);
+    if (!context.capabilitiesFor(channel.platform).editMessages) menu.messages = [];
     const message = menu.messages[0];
     if (message) message.text = text;
     context.enqueueReply(channelId, text, {
@@ -253,7 +262,11 @@ export function createMenus(context: {
             options.find((option) => option.id === channel.agent)?.label ?? channel.agent;
           context.enqueueReply(
             channelId,
-            `Agent\nCurrent: ${currentLabel}\n\n${menuOptions.map((option, index) => `${index + 1}. ${option.label}`).join("\n")}\n\nTap an agent to switch. Active tasks continue in the background.`,
+            menuText(
+              channel.platform,
+              `Agent\nCurrent: ${currentLabel}\nActive tasks continue in the background.`,
+              menu,
+            ),
             { agentMenuId: menu.id },
           );
           return;
@@ -265,7 +278,12 @@ export function createMenus(context: {
           (channel.sessionId ? "Session default" : (options[0]?.label ?? "Not set"));
         context.enqueueReply(
           channelId,
-          `Permissions\nCurrent selection: ${currentPermission}\n\n${options.map((mode, index) => `${index + 1}. ${mode.label}`).join("\n")}\n\nApplies to future tasks. The current task keeps its permissions. Modes are subject to local configuration.`,
+          menuText(
+            channel.platform,
+            `Permissions\nCurrent selection: ${currentPermission}\nApplies to future tasks. Modes are subject to local configuration.`,
+            menu,
+            false,
+          ),
           { permissionMenuId: menu.id },
         );
       });
@@ -299,7 +317,9 @@ export function createMenus(context: {
           return;
         }
         channel.modelMenu = { ...menu, stage: "model", options: [...models], messages: [] };
-        context.enqueueReply(channelId, text, { modelMenuId: id });
+        context.enqueueReply(channelId, menuText(channel.platform, text, channel.modelMenu), {
+          modelMenuId: id,
+        });
       });
     },
     chooseOption(
@@ -355,11 +375,11 @@ export function createMenus(context: {
                 id: effort.id,
                 label: `${effort.id}${effort.id === defaultEffort ? " (default)" : ""}`,
               })),
-              messages: context.canEdit(current.platform)
+              messages: context.capabilitiesFor(current.platform).editMessages
                 ? [{ messageId: content.messageId, text }]
                 : [],
             };
-            context.enqueueReply(channelId, text, {
+            context.enqueueReply(channelId, menuText(current.platform, text, current.modelMenu), {
               messageId: content.messageId,
               modelMenuId: current.modelMenu.id,
             });

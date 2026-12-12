@@ -3,7 +3,7 @@ import { setTimeout } from "node:timers/promises";
 import { createLarkChannel, LarkChannelError, type NormalizedMessage } from "@larksuite/channel";
 import { Domain, LoggerLevel } from "@larksuiteoapi/node-sdk";
 import { AttachmentError } from "../../../core/attachments.js";
-import { isChatCommand } from "../../../core/commands.js";
+import { parseChatText } from "../../../core/commands.js";
 import type { IncomingMessage } from "../../../core/types.js";
 import { parseButton } from "../../buttons.js";
 import type { ImContext, ImDeliveryFailure, ImReply } from "../../plugin.js";
@@ -21,14 +21,7 @@ function incomingContent(message: NormalizedMessage): IncomingMessage["content"]
     case "post": {
       const attachments = feishuAttachments(message);
       if (attachments.length) return { type: "attachments", text: message.content, attachments };
-      const command = message.content.match(/^\/(\w+)(?:\s+([\s\S]*))?$/u);
-      if (command?.[1] && (!message.replyToMessageId || isChatCommand(command[1])))
-        return { type: "command", name: command[1], args: command[2]?.trim() ?? "" };
-      return {
-        type: "text",
-        text: message.content,
-        ...(message.replyToMessageId ? { replyToMessageId: message.replyToMessageId } : {}),
-      };
+      return parseChatText(message.content, message.replyToMessageId, "buttons");
     }
     case "image":
     case "file": {

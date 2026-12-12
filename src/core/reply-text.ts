@@ -2,6 +2,11 @@ function* chunks(text: string, limit: number) {
   let start = 0;
   while (start < text.length) {
     let end = Math.min(start + limit, text.length);
+    // Keep menu options and the final /pick instruction together on their own lines.
+    if (end < text.length) {
+      const newline = text.slice(start, end).lastIndexOf("\n");
+      if (newline >= limit / 2) end = start + newline + 1;
+    }
     const last = text.charCodeAt(end - 1);
     if (end < text.length && last >= 0xd800 && last <= 0xdbff) end--;
     yield text.slice(start, end);

@@ -615,16 +615,7 @@ export function createTelegramConnection(
           (async () => {
             let nextTypingAt = 0;
             while (!polling.signal.aborted) {
-              if (
-                Date.now() >= nextTypingAt &&
-                state
-                  .activeTasks(source)
-                  .some(
-                    (task) =>
-                      ["dispatching", "running"].includes(task.status) &&
-                      !task.interactions.some((item) => item.blocking),
-                  )
-              ) {
+              if (Date.now() >= nextTypingAt && state.hasWorkingTask(source)) {
                 nextTypingAt = Date.now() + 4_000;
                 try {
                   await bot.api.sendChatAction(config.ownerId, "typing");

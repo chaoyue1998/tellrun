@@ -11,7 +11,7 @@ export const feishuPlugin = defineImPlugin({
     markdownLimit: 4000,
     deduplicationTtlMs: 86_400_000,
     attachments: "separate",
-    buttons: true,
+    choices: "buttons",
     editMessages: true,
   },
   readEnv: feishuEnv,

@@ -54,7 +54,7 @@ test("an unavailable default keeps its session until an explicit switch on each 
     permissionLabel: (_id, mode) => mode ?? "default",
     capabilitiesFor: () => ({
       markdownLimit: 1000,
-      buttons: false,
+      choices: "none",
       attachments: "none",
       editMessages: false,
     }),

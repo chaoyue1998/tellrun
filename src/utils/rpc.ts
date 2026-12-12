@@ -1,5 +1,5 @@
 import { createJSONRPCErrorResponse, createJSONRPCSuccessResponse } from "json-rpc-2.0";
-import { tellrunVersion } from "../updates.js";
+import { tellrunVersion } from "../version.js";
 
 export const rpcClientInfo = {
   name: "tellrun",

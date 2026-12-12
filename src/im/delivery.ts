@@ -13,12 +13,16 @@ export type DeliveryState = Pick<
 export async function deliverReplies(
   kind: "priority" | "text" | "attachment",
   source: ImSource,
-  connection: Pick<ImConnection, "deliver" | "classifyDeliveryError" | "preview">,
+  connection: Pick<ImConnection, "deliver" | "classifyDeliveryError" | "preview" | "canDeliver">,
   state: DeliveryState,
   logger: Logger,
   signal: AbortSignal,
 ) {
   while (!signal.aborted) {
+    if (connection.canDeliver && !connection.canDeliver()) {
+      await setTimeout(250);
+      continue;
+    }
     const reply = state.claimReply(source, kind);
     if (!reply) {
       if (kind === "text" && connection.preview && state.replyRetryAt(source) <= Date.now())

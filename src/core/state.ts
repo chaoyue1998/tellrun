@@ -1,3 +1,4 @@
+import { choiceHint, resolveNumberedChoice } from "./choices.js";
 import { createCrons } from "./cron.js";
 import { createMenus } from "./menus.js";
 import { splitReply } from "./reply-text.js";
@@ -282,19 +283,23 @@ export function createState(options: {
     }
   }
 
+  function taskInSource(
+    task: State["tasks"][number],
+    source: Pick<ChannelIdentity, "platform" | "accountId" | "userId">,
+  ) {
+    return state.channels.some(
+      (channel) =>
+        channel.id === task.channelId &&
+        channel.platform === source.platform &&
+        channel.accountId === source.accountId &&
+        channel.userId === source.userId,
+    );
+  }
+
   function activeTasks(source?: Pick<ChannelIdentity, "platform" | "accountId" | "userId">) {
     return state.tasks
       .filter(
-        (task) =>
-          activeTaskStatuses.has(task.status) &&
-          (!source ||
-            state.channels.some(
-              (channel) =>
-                channel.id === task.channelId &&
-                channel.platform === source.platform &&
-                channel.accountId === source.accountId &&
-                channel.userId === source.userId,
-            )),
+        (task) => activeTaskStatuses.has(task.status) && (!source || taskInSource(task, source)),
       )
       .map((task) =>
         structuredClone({
@@ -422,7 +427,7 @@ export function createState(options: {
       });
     },
     enqueueReply,
-    canEdit: (platform) => capabilitiesFor(platform).editMessages,
+    capabilitiesFor,
   });
 
   function formatInteractionMessage(
@@ -455,6 +460,12 @@ export function createState(options: {
           reply.interactionId !== id ||
           (questionIndex !== undefined && reply.questionIndex !== questionIndex),
       );
+      const channel = state.channels.find((row) => row.id === task.channelId);
+      if (channel && !capabilitiesFor(channel.platform).editMessages) {
+        if (questionIndex === undefined && interaction.messages.length)
+          enqueueReply(task.channelId, `${taskHeading(task, agentLabel)}\n\n${reason}`);
+        return;
+      }
       for (const message of interaction.messages) {
         if (questionIndex !== undefined && message.questionIndex !== questionIndex) continue;
         enqueueReply(task.channelId, formatInteractionMessage(interaction, message, reason), {
@@ -527,6 +538,16 @@ export function createState(options: {
       });
   }
 
+  function findChannel(identity: ChannelIdentity) {
+    return state.channels.find(
+      (channel) =>
+        channel.platform === identity.platform &&
+        channel.accountId === identity.accountId &&
+        channel.userId === identity.userId &&
+        channel.chatId === identity.chatId,
+    );
+  }
+
   return {
     capabilitiesFor,
     fileDeliverySummary(channelId: number, agent: string, sessionId: string | null, runId: string) {
@@ -551,18 +572,37 @@ export function createState(options: {
         .join("\n");
     },
     channelId(identity: ChannelIdentity) {
-      return state.channels.find(
-        (channel) =>
-          channel.platform === identity.platform &&
-          channel.accountId === identity.accountId &&
-          channel.userId === identity.userId &&
-          channel.chatId === identity.chatId,
-      )?.id;
+      return findChannel(identity)?.id;
+    },
+    pollingState(identity: ChannelIdentity) {
+      const channel = findChannel(identity);
+      return { cursor: channel?.pollCursor, replyContext: channel?.replyContext };
+    },
+    savePollCursor(identity: ChannelIdentity, cursor: string) {
+      const channel = findChannel(identity);
+      if (!channel || channel.pollCursor === cursor) return;
+      update(() => {
+        const current = findChannel(identity);
+        if (current) current.pollCursor = cursor;
+      });
     },
     accept(
       message: IncomingMessage,
-      handle: (channel: State["channels"][number]) => string | undefined,
+      handle: (
+        channel: State["channels"][number],
+        content: IncomingMessage["content"],
+      ) => string | undefined,
     ) {
+      const callback = [
+        "interaction",
+        "permissions",
+        "model",
+        "agent",
+        "session",
+        "sessionPage",
+        "cwd",
+        "cwdPage",
+      ].includes(message.content.type);
       const existing = state.channels.find(
         (channel) =>
           channel.platform === message.channel.platform &&
@@ -579,18 +619,7 @@ export function createState(options: {
             (item.expiresAt === undefined || item.expiresAt > now),
         )
       )
-        return [
-          "interaction",
-          "permissions",
-          "model",
-          "agent",
-          "session",
-          "sessionPage",
-          "cwd",
-          "cwdPage",
-        ].includes(message.content.type)
-          ? "Already handled."
-          : undefined;
+        return callback ? "Already handled." : undefined;
       return update(() => {
         let channel = state.channels.find((channel) => channel.id === existing?.id);
         if (!channel) {
@@ -616,7 +645,8 @@ export function createState(options: {
           state.channels.push(channel);
         }
         channel.userId = message.channel.userId;
-        const ttl = capabilitiesFor(channel.platform).deduplicationTtlMs;
+        if (message.replyContext) channel.replyContext = message.replyContext;
+        const { deduplicationTtlMs: ttl, choices } = capabilitiesFor(channel.platform);
         if (ttl !== undefined)
           state.inboundUpdates = state.inboundUpdates.filter(
             (row) => row.expiresAt === undefined || row.expiresAt > now,
@@ -626,19 +656,15 @@ export function createState(options: {
           eventId: message.eventId,
           ...(ttl !== undefined ? { expiresAt: now + ttl } : {}),
         });
-        const reply = handle(channel);
-        if (
-          ![
-            "interaction",
-            "permissions",
-            "model",
-            "agent",
-            "session",
-            "sessionPage",
-            "cwd",
-            "cwdPage",
-          ].includes(message.content.type)
-        )
+        const content =
+          choices === "numbered"
+            ? resolveNumberedChoice(state, channel, message.content)
+            : message.content;
+        const before = replyId;
+        const reply = typeof content === "string" ? content : handle(channel, content);
+        // Button callbacks have their own acknowledgement. A text selection can already
+        // have queued its next menu or confirmation during the same state update.
+        if (!callback && (content === message.content || replyId === before))
           enqueueReply(channel.id, reply);
         return reply;
       });
@@ -712,6 +738,16 @@ export function createState(options: {
     ...menus,
     ...crons,
     activeTasks,
+    hasWorkingTask(source: Pick<ChannelIdentity, "platform" | "accountId" | "userId">) {
+      return state.tasks.some(
+        (task) =>
+          (task.status === "dispatching" || task.status === "running") &&
+          taskInSource(task, source) &&
+          !state.interactions.some(
+            (item) => item.taskId === task.id && item.blocking && item.status !== "closed",
+          ),
+      );
+    },
     sessionTask(channelId: number) {
       const channel = state.channels.find((item) => item.id === channelId);
       return channel && activeTasks().find((task) => matchesSession(task, channel));
@@ -958,23 +994,29 @@ export function createState(options: {
         });
         const channel = state.channels.find((item) => item.id === task.channelId);
         if (!channel) return;
-        const { buttons } = capabilitiesFor(channel.platform);
+        const { choices } = capabilitiesFor(channel.platform);
         if (request.kind === "approval") {
-          const prompt = buttons
-            ? "Choose below."
-            : `${request.choices.map((choice, i) => `${i + 1}. ${choice.label}`).join("\n")}\nReply to this message with the option number.`;
+          const prompt =
+            choices === "buttons"
+              ? "Choose below."
+              : `${request.choices.map((choice, i) => `${i + 1}. ${choice.label}`).join("\n")}\n${choices === "numbered" ? choiceHint(request.id) : "Reply to this message with the option number."}`;
           enqueueReply(
             task.channelId,
             `${taskHeading(task, agentLabel)}\n\nApproval\n${request.text}\n\n${prompt}`,
             { interactionId: request.id },
           );
         } else {
-          for (const [index, question] of request.questions.entries())
+          for (const [index, question] of request.questions.entries()) {
+            const instruction =
+              choices === "numbered"
+                ? choiceHint(request.id, index, question.allowText)
+                : `${choices === "buttons" && question.options.length ? "Pick an option or reply" : "Reply"}${question.allowText ? " to this message." : " with the option number or label."}`;
             enqueueReply(
               task.channelId,
-              `${taskHeading(task, agentLabel)}\n\nQuestion ${index + 1}/${request.questions.length}\n${question.header}\n${question.question}${question.options.map((option, i) => `\n\n${i + 1}. ${option.label}\n${option.description}`).join("")}\n\n${buttons && question.options.length ? "Pick an option or reply" : "Reply"}${question.allowText ? " to this message." : " with the option number or label."}\nAnswer all questions to submit.`,
+              `${taskHeading(task, agentLabel)}\n\nQuestion ${index + 1}/${request.questions.length}\n${question.header}\n${question.question}${question.options.map((option, i) => `\n\n${i + 1}. ${option.label}\n${option.description}`).join("")}\n\n${instruction}\nAnswer all questions to submit.`,
               { interactionId: request.id, questionIndex: index },
             );
+          }
         }
       });
     },
@@ -1012,7 +1054,7 @@ export function createState(options: {
         let choice: AgentInteraction["choices"][number] | undefined;
         if (content.type === "text") {
           const channel = state.channels.find((item) => item.id === channelId);
-          if (!channel || capabilitiesFor(channel.platform).buttons)
+          if (!channel || capabilitiesFor(channel.platform).choices === "buttons")
             return "Use the approval buttons.";
           choice = interaction.choices.find(
             (_, index) => String(index + 1) === content.text.trim(),
@@ -1244,7 +1286,7 @@ export function createState(options: {
           return structuredClone({
             ...reply,
             chatId: channel.chatId,
-            supportsButtons: capabilitiesFor(channel.platform).buttons,
+            supportsButtons: capabilitiesFor(channel.platform).choices === "buttons",
             interaction,
             permissionMenu:
               channel.permissionMenu?.id === reply.permissionMenuId
@@ -1311,6 +1353,8 @@ export function createState(options: {
                 text: delivery.text,
               });
           } else if (
+            channel &&
+            capabilitiesFor(channel.platform).editMessages &&
             !state.outbox.some(
               (reply) => reply.channelId === channelId && reply.messageId === delivery.messageId,
             )
@@ -1327,6 +1371,8 @@ export function createState(options: {
               ? { questionIndex: delivery.questionIndex }
               : {}),
           });
+          const channel = state.channels.find((row) => row.id === task.channelId);
+          if (channel && !capabilitiesFor(channel.platform).editMessages) return;
           if (
             interaction.status !== "pending" ||
             (interaction.expiresAt !== null && interaction.expiresAt <= Date.now()) ||

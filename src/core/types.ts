@@ -5,7 +5,7 @@ export interface ImCapabilities {
   deduplicationTtlMs?: number;
   /** How a user can provide instructions when sending a photo or file. */
   attachments: "none" | "caption" | "separate";
-  buttons: boolean;
+  choices: "buttons" | "numbered" | "none";
   editMessages: boolean;
 }
 
@@ -47,12 +47,19 @@ export type AttachmentLoader = (
 export interface IncomingMessage {
   channel: ChannelIdentity;
   eventId: string;
+  replyContext?: string;
   content:
     | { type: "command"; name: string; args: string }
     | { type: "session"; id: string }
     | { type: "sessionPage" | "cwdPage"; id: string; page: number; messageId: MessageId }
     | { type: "cwd"; id: string; optionIndex: number; messageId: MessageId }
-    | { type: "text"; text: string; replyToMessageId?: MessageId }
+    | {
+        type: "text";
+        text: string;
+        replyToMessageId?: MessageId;
+        replyToText?: string;
+        transcribed?: boolean;
+      }
     | { type: "attachments"; text: string; attachments: Attachment[] }
     | {
         type: "permissions" | "model" | "agent";
@@ -68,7 +75,7 @@ export interface IncomingMessage {
         questionIndex?: number;
         optionIndex?: number;
       }
-    | { type: "unsupported" };
+    | { type: "unsupported"; reason?: string };
 }
 
 export interface AgentMessage {

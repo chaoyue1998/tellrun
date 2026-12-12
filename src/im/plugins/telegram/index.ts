@@ -10,7 +10,7 @@ export const telegramPlugin = defineImPlugin({
   capabilities: {
     markdownLimit: 30_000,
     attachments: "caption",
-    buttons: true,
+    choices: "buttons",
     editMessages: true,
   },
   readEnv: telegramEnv,
