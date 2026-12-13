@@ -79,7 +79,7 @@ test("two chats can select the same session while the originating chat retains t
   for (const channel of [telegram, feishu]) {
     relay.addSource(channel, unexpected);
     state.accept(
-      { channel, eventId: "open", content: { type: "session", id: "shared" } },
+      { channel, eventId: "open", content: { type: "command", name: "list", args: "" } },
       (row) => {
         state.setSession(row.id, row.cwd, { id: "shared" });
         return undefined;
@@ -102,7 +102,7 @@ test("two chats can select the same session while the originating chat retains t
   });
   const approval = state.claimReply(telegram, "priority");
   assert.ok(approval);
-  state.removeReply(approval.id, { messageId: 1, text: approval.text, interactionId: requestId });
+  state.removeReply(approval.id, 1);
   const contents: IncomingMessage["content"][] = [
     { type: "text", text: "extra instructions" },
     {

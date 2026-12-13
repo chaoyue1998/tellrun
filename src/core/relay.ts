@@ -4,6 +4,7 @@ import { setTimeout } from "node:timers/promises";
 import type { UpdateChecker } from "../updates.js";
 import { AttachmentError, maxAttachmentBytes } from "./attachments.js";
 import { formatCommandHelp } from "./commands.js";
+import type { ListQuery } from "./menus.js";
 import {
   formatSessionHeading,
   isPlaceholderSessionName,
@@ -29,7 +30,7 @@ import type {
   ImPluginStatus,
   IncomingMessage,
 } from "./types.js";
-import { AgentError, listPageSize } from "./types.js";
+import { AgentError } from "./types.js";
 import { readUsageReport, selectUsageAgents } from "./usage.js";
 
 export function createRelayService(options: {
@@ -56,15 +57,7 @@ export function createRelayService(options: {
     return options.agents.list().filter(({ id }) => !options.agents.get(id)?.unavailableReason);
   }
 
-  async function loadListPage(query: {
-    channelId: number;
-    kind: "session" | "cwd";
-    agent: string;
-    id: string;
-    cwd: string;
-    page: number;
-    cursor: string | null;
-  }) {
+  async function loadListPage(query: ListQuery) {
     const agent = options.agents.resolve(query.agent);
     if (query.kind === "cwd") {
       const directories = await agent
@@ -243,7 +236,6 @@ export function createRelayService(options: {
       let controlQuery: (() => Promise<void>) | undefined;
       let interruptedTask: { id: number; agentId: string } | undefined;
       const reply = options.state.accept(incoming, (channel, content) => {
-        const message = { ...incoming, content };
         const currentAgent = options.agents.resolve(channel.agent);
         const capabilities = options.state.capabilitiesFor(channel.platform);
         const attachmentMode = capabilities.attachments;
@@ -254,98 +246,38 @@ export function createRelayService(options: {
         const busyMessage =
           "This session is busy in another chat. Wait for it to finish or switch sessions.";
         if (
-          message.content.type === "permissions" ||
-          message.content.type === "model" ||
-          (message.content.type === "agent" && !changingSessions.has(channel.id))
-        )
-          return options.state.chooseOption(channel.id, message.content);
-        if (
-          message.content.type === "interaction" ||
-          (message.content.type === "text" && message.content.replyToMessageId !== undefined)
+          content.type === "interaction" ||
+          (content.type === "text" && content.replyToMessageId !== undefined)
         ) {
-          const answer = options.state.answerInteraction(channel.id, message.content);
-          if (answer !== undefined || message.content.type === "interaction") return answer;
+          const answer = options.state.answerInteraction(channel.id, content);
+          if (answer !== undefined || content.type === "interaction") return answer;
         }
         if (
           updating &&
-          (message.content.type === "text" ||
-            message.content.type === "attachments" ||
-            (message.content.type === "command" &&
-              ["update", "restart"].includes(message.content.name)))
+          (content.type === "text" ||
+            content.type === "attachments" ||
+            (content.type === "command" && ["update", "restart"].includes(content.name)))
         )
           return "Tellrun update in progress. Wait for it to finish, then try again.";
         if (
           changingSessions.has(channel.id) &&
-          (message.content.type === "text" ||
-            message.content.type === "attachments" ||
-            message.content.type === "agent" ||
-            message.content.type === "session" ||
-            message.content.type === "sessionPage" ||
-            message.content.type === "cwd" ||
-            message.content.type === "cwdPage" ||
-            (message.content.type === "command" &&
-              ["new", "list", "cwd", "update", "agent"].includes(message.content.name)))
+          (content.type === "text" ||
+            content.type === "attachments" ||
+            content.type === "session" ||
+            content.type === "page" ||
+            (content.type === "command" &&
+              ["new", "list", "cwd", "update", "agent"].includes(content.name)))
         )
           return "Session change in progress. Wait for confirmation, then resend your message.";
-        if (message.content.type === "sessionPage" || message.content.type === "cwdPage") {
-          const query = options.state.turnListPage(channel.id, message.content);
+        if (content.type === "permissions" || content.type === "model")
+          return options.state.chooseOption(channel.id, content);
+        if (content.type === "page") {
+          const query = options.state.turnListPage(channel.id, content);
           if (typeof query === "string" || !query) return query;
           controlQuery = () => loadListPage(query);
           return "Loading list.";
         }
-        if (
-          message.content.type === "cwd" ||
-          (message.content.type === "command" &&
-            message.content.name === "cwd" &&
-            message.content.args)
-        ) {
-          const { content } = message;
-          if (content.type === "cwd") {
-            const menu = channel.cwdMenu;
-            if (
-              !menu ||
-              menu.id !== content.id ||
-              menu.loading ||
-              menu.expiresAt <= Date.now() ||
-              !menu.messages.some((item) => item.messageId === content.messageId)
-            )
-              return "List expired. Open /cwd again.";
-            if (
-              !Number.isInteger(content.optionIndex) ||
-              Math.floor(content.optionIndex / listPageSize) !== menu.page
-            )
-              return "Invalid directory option. Open /cwd again.";
-          }
-          let cwd =
-            content.type === "cwd"
-              ? channel.cwdMenu?.options[content.optionIndex]?.id
-              : content.args;
-          if (!cwd) return "Invalid directory option. Open /cwd again.";
-          if (!isAbsolute(cwd)) return "Use an absolute path: /cwd /path/to/project.";
-          try {
-            cwd = realpathSync(cwd);
-            if (!statSync(cwd).isDirectory()) return "Path is not a directory.";
-          } catch {
-            return "Cannot access directory. Check the path and permissions.";
-          }
-          if (cwd !== channel.cwd || content.type === "cwd")
-            options.state.setSession(
-              channel.id,
-              cwd,
-              { id: cwd === channel.cwd ? channel.sessionId : null },
-              content.type === "cwd"
-                ? `Directory: ${cwd}\nSend a task to ${currentAgent.name}.`
-                : undefined,
-            );
-          return content.type === "cwd"
-            ? "Directory saved."
-            : `Directory: ${cwd}\nSend a task to ${currentAgent.name}.`;
-        }
-        if (
-          message.content.type === "session" ||
-          (message.content.type === "command" && message.content.name === "new")
-        ) {
-          const { content } = message;
+        if (content.type === "session" || (content.type === "command" && content.name === "new")) {
           const snapshot = structuredClone(channel);
           const queryAgent = options.agents.resolve(snapshot.agent);
           controlQuery = async () => {
@@ -393,13 +325,22 @@ export function createRelayService(options: {
           };
           return;
         }
-        if (message.content.type === "command") {
-          switch (message.content.name) {
+        if (content.type === "command") {
+          const { name, args, menuMessageId } = content;
+          if (capabilities.choices === "numbered" && (name === "menu" || name === "start")) {
+            if (args === "0") {
+              options.state.dismissMenus(channel.id);
+              return "已退出菜单。";
+            }
+            options.state.openCommands(channel.id);
+            return;
+          }
+          switch (name) {
             case "start":
             case "help":
               return formatCommandHelp(capabilities, currentAgent, availableAgents());
             case "agent": {
-              const target = message.content.args.trim().toLowerCase();
+              const target = args.trim().toLowerCase();
               if (!target) {
                 const available = availableAgents();
                 if (!hasMenus)
@@ -415,26 +356,19 @@ export function createRelayService(options: {
                     options.agents.get(item.id)?.name.toLowerCase() === target,
                 );
               if (!matched) {
-                return `Unknown or unconfigured agent: ${message.content.args}.\nAvailable agents: ${availableAgents()
+                return `Unknown or unconfigured agent: ${args}.\nAvailable agents: ${availableAgents()
                   .map((item) => `${item.id} (${item.label})`)
                   .join(", ")}\nUse /agent <name> to choose an agent.`;
               }
               const reason = options.agents.get(matched.id)?.unavailableReason;
               if (reason) return `${reason} Use /agent to choose an available agent.`;
-              const restored =
-                matched.id === channel.agent ? channel : channel.agentStates[matched.id];
-              const session =
-                restored?.cwd === channel.cwd && restored.sessionId
-                  ? (restored.sessionName ?? "Selected")
-                  : "New session (send a message or use /list)";
-              options.state.setAgent(channel.id, matched.id);
-              return `Agent: ${matched.label}\nDirectory: ${channel.cwd}\nSession: ${session}`;
+              return options.state.setAgent(channel.id, matched.id, matched.label, menuMessageId);
             }
             case "cron":
-              return options.state.handleCron(channel.id, message.content.args);
+              return options.state.handleCron(channel.id, args);
             case "model": {
               if (!hasMenus) return "Model selection is unavailable on this channel.";
-              if (message.content.args) return "Use /model to choose a model from the menu.";
+              if (args) return "Use /model to choose a model from the menu.";
               const menu = options.state.openMenu(channel.id, "model");
               if (menu) {
                 controlQuery = async () => {
@@ -456,7 +390,7 @@ export function createRelayService(options: {
               return;
             case "status": {
               const snapshot = structuredClone(channel);
-              const tasks = options.state.activeTasks(message.channel);
+              const tasks = options.state.activeTasks(incoming.channel);
               controlQuery = () =>
                 sendStatusReply(
                   options,
@@ -466,7 +400,7 @@ export function createRelayService(options: {
               return;
             }
             case "usage": {
-              const targets = selectUsageAgents(options.agents, currentAgent, message.content.args);
+              const targets = selectUsageAgents(options.agents, currentAgent, args);
               if (typeof targets === "string") return targets;
               const { id, cwd } = channel;
               controlQuery = async () => {
@@ -476,11 +410,11 @@ export function createRelayService(options: {
               return;
             }
             case "update": {
-              if (message.content.args) return "Use /update without arguments.";
+              if (args) return "Use /update without arguments.";
               if (updating) return "Tellrun update is already in progress.";
               const hasActiveTasks = () =>
                 runningTasks.size > 0 ||
-                [message.channel, ...sources.keys()].some(
+                [incoming.channel, ...sources.keys()].some(
                   (source) => options.state.activeTasks(source).length > 0,
                 );
               if (hasActiveTasks()) return "Wait for all tasks to finish, then send /update.";
@@ -536,40 +470,56 @@ export function createRelayService(options: {
               return "Checking for Tellrun updates...";
             }
             case "restart":
-              if (message.content.args) return "Use /restart without arguments.";
+              if (args) return "Use /restart without arguments.";
               if (!options.restart)
                 return "Restart is unavailable on this platform. Restart Tellrun from the terminal.";
               controlQuery = async () => options.restart?.();
               return "Tellrun restarted. Configuration reloaded; session and task state preserved.";
             case "cwd": {
-              if (!hasMenus)
-                return `Directory: ${channel.cwd}\nUse /cwd /absolute/path to change directory.`;
-              const query = options.state.openList(channel.id, "cwd");
-              if (query) controlQuery = () => loadListPage(query);
-              return;
+              if (!args) {
+                if (!hasMenus)
+                  return `Directory: ${channel.cwd}\nUse /cwd /absolute/path to change directory.`;
+                const query = options.state.openList(channel.id, "cwd");
+                if (query) controlQuery = () => loadListPage(query);
+                return;
+              }
+              if (!isAbsolute(args)) return "Use an absolute path: /cwd /path/to/project.";
+              let cwd: string;
+              try {
+                cwd = realpathSync(args);
+                if (!statSync(cwd).isDirectory()) return "Path is not a directory.";
+              } catch {
+                return "Cannot access directory. Check the path and permissions.";
+              }
+              const summary = `Directory: ${cwd}\nSend a task to ${currentAgent.name}.`;
+              const fromMenu = menuMessageId !== undefined;
+              if (cwd !== channel.cwd || fromMenu)
+                options.state.setSession(
+                  channel.id,
+                  cwd,
+                  { id: cwd === channel.cwd ? channel.sessionId : null },
+                  fromMenu ? summary : undefined,
+                );
+              return fromMenu ? undefined : summary;
             }
             case "list": {
               if (!hasMenus)
                 return "Session browsing is unavailable on this channel. Use /new to start a session.";
-              if (message.content.args) return "Use /list without arguments.";
+              if (args) return "Use /list without arguments.";
               const query = options.state.openList(channel.id, "session");
               if (query) controlQuery = () => loadListPage(query);
               return;
             }
             case "interrupt":
-              if (message.content.args) return "Use /interrupt without arguments.";
+              if (args) return "Use /interrupt without arguments.";
               if (busyElsewhere) return busyMessage;
               if (!task) return "No task running in the selected session.";
               options.state.cancelTask(task.id);
               interruptedTask = { id: task.id, agentId: task.agent };
               return `Interrupt requested for task #${task.id}. You can send another message when it ends.`;
             case "last": {
-              const count = message.content.args ? Number(message.content.args) : 1;
-              if (
-                (message.content.args && !/^\d+$/u.test(message.content.args)) ||
-                !Number.isSafeInteger(count) ||
-                count < 1
-              )
+              const count = args ? Number(args) : 1;
+              if ((args && !/^\d+$/u.test(args)) || !Number.isSafeInteger(count) || count < 1)
                 return "Use /last [count], where count is a positive integer.";
               if (!channel.sessionId)
                 return `No session selected yet.${task ? `\nCurrent task #${task.id}: ${taskStatusLabels[task.status]}. Use /status to check progress.` : " Choose one with /list or create one with /new."}`;
@@ -637,32 +587,30 @@ export function createRelayService(options: {
               return "Unknown command. See /help.";
           }
         }
-        if (message.content.type === "unsupported" && message.content.reason)
-          return message.content.reason;
-        if (message.content.type !== "text" && message.content.type !== "attachments")
+        if (content.type === "unsupported" && content.reason) return content.reason;
+        if (content.type !== "text" && content.type !== "attachments")
           return attachmentMode === "none"
             ? "Send text. See /help."
             : "Send text, a photo, or a file. See /help.";
         if (currentAgent.unavailableReason)
           return `${currentAgent.unavailableReason} Use /agent to choose an available agent.`;
-        if (message.content.type === "attachments" && attachmentMode === "none")
+        if (content.type === "attachments" && attachmentMode === "none")
           return "This channel accepts text only.";
-        const attachments =
-          message.content.type === "attachments" ? message.content.attachments : [];
+        const attachments = content.type === "attachments" ? content.attachments : [];
         if (
           attachments.some(
             (attachment) => attachment.size !== null && attachment.size > maxAttachmentBytes,
           )
         )
           return "Attachment exceeds the 20 MB download limit. Send a smaller file.";
-        if (!message.content.text.trim() && !attachments.length) return "Send a task description.";
+        if (!content.text.trim() && !attachments.length) return "Send a task description.";
         if (busyElsewhere) return busyMessage;
         if (task) {
           if (task.status === "cancelling") return "Task stopping. Wait for its result.";
-          options.state.appendTaskInput(task.id, message.content.text, attachments);
+          options.state.appendTaskInput(task.id, content.text, attachments);
           return;
         }
-        options.state.createTask(channel, message.content.text, attachments);
+        options.state.createTask(channel, content.text, attachments);
       });
       if (controlQuery) {
         const query = controlQuery()

@@ -4,6 +4,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { LarkChannel, type NormalizedMessage } from "@larksuite/channel";
 import { Api, GrammyError } from "grammy";
 import { pino } from "pino";
+import { commandMenu } from "../src/core/commands.js";
 import { createRelayService } from "../src/core/relay.js";
 import { createState } from "../src/core/state.js";
 import type { Agent } from "../src/core/types.js";
@@ -58,8 +59,9 @@ test("each IM delivers to its own chat while Telegram is rate-limited", async (t
     username: "fixture_bot",
   }));
   t.mock.method(Api.prototype, "getWebhookInfo", async () => ({ url: "" }));
-  for (const method of ["setMyCommands", "setChatMenuButton", "sendChatAction"] as const)
-    t.mock.method(Api.prototype, method, async () => true);
+  const setCommands = t.mock.method(Api.prototype, "setMyCommands", async () => true);
+  const setMenu = t.mock.method(Api.prototype, "setChatMenuButton", async () => true);
+  t.mock.method(Api.prototype, "sendChatAction", async () => true);
   t.mock.method(Api.prototype, "getUpdates", async ({ offset }: { offset: number }) => {
     if (offset > 0) {
       await pollingEnded.promise;
@@ -188,6 +190,12 @@ test("each IM delivers to its own chat while Telegram is rate-limited", async (t
 
   async function verifyDelivery() {
     await telegramLimited.promise;
+    const commands = commandMenu({ choices: "buttons" });
+    assert.deepEqual(
+      setCommands.mock.calls.map((call) => call.arguments),
+      [[commands], [commands, { scope: { type: "all_private_chats" } }]],
+    );
+    assert.deepEqual(setMenu.mock.calls[0]?.arguments, [{ menu_button: { type: "commands" } }]);
     const receive = await feishuHandler.promise;
     const message: NormalizedMessage = {
       messageId: "om_request",

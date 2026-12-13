@@ -4,12 +4,15 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import test from "node:test";
 import { pino } from "pino";
+import { createAgentRegistry } from "../src/agents/index.js";
 import { buildConfigInput, configSchema } from "../src/config.js";
+import type { Action } from "../src/core/choices.js";
+import { commandMenu, commands } from "../src/core/commands.js";
+import { createRelayService } from "../src/core/relay.js";
 import { splitReply } from "../src/core/reply-text.js";
 import { type State, stateSchema } from "../src/core/schema.js";
 import { type CoreState, createState } from "../src/core/state.js";
 import type { IncomingMessage } from "../src/core/types.js";
-import { deliveryReceipt } from "../src/im/buttons.js";
 import type { ImReply } from "../src/im/plugin.js";
 import { WeixinError } from "../src/im/plugins/weixin/api.js";
 import {
@@ -46,7 +49,7 @@ const reply: ImReply = {
   messageId: undefined,
 };
 
-function persistentState() {
+function persistentState(agent = "codex") {
   let saved: State | undefined;
   return () =>
     createState({
@@ -56,8 +59,8 @@ function persistentState() {
       save: (snapshot) => {
         saved = stateSchema.parse(snapshot);
       },
-      defaultAgent: "codex",
-      availableAgents: ["codex"],
+      defaultAgent: agent,
+      availableAgents: [agent],
       agentLabel: (id) => id,
       permissionLabel: () => "default",
     });
@@ -281,7 +284,7 @@ test("numbered model menus require the current receipt and send only one confirm
   const first = state.claimReply(channel, "priority");
   assert.ok(first);
   assert.match(first.text, /1\. Model M/);
-  state.removeReply(first.id, deliveryReceipt(first, "first"));
+  state.removeReply(first.id, "first");
   const select = (content: IncomingMessage["content"]) =>
     state.accept({ channel, content, eventId: randomUUID() }, (row, choice) => {
       assert.equal(choice.type, "model");
@@ -291,17 +294,15 @@ test("numbered model menus require the current receipt and send only one confirm
   const second = state.claimReply(channel, "priority");
   assert.ok(second);
   assert.match(second.text, /1\. high/);
-  const code = second.text.match(/\/pick (\S+)/u)?.[1];
-  assert.ok(code);
-  state.removeReply(second.id, deliveryReceipt(second, "second"));
+  state.removeReply(second.id, "second");
   assert.equal(state.claimReply(channel, "priority"), undefined);
-  select({ type: "command", name: "pick", args: `${code} 1` });
+  select({ type: "text", text: "1", replyToMessageId: "second" });
   const confirmation = state.claimReply(channel, "priority");
   assert.ok(confirmation);
   assert.match(confirmation.text, /Model M · high/);
-  state.removeReply(confirmation.id, deliveryReceipt(confirmation, "confirmation"));
+  state.removeReply(confirmation.id, "confirmation");
   assert.equal(state.claimReply(channel, "priority"), undefined);
-  assert.match(select({ type: "command", name: "pick", args: `${code} 1` }) ?? "", /expired/);
+  assert.match(select({ type: "text", text: "1", replyToMessageId: "second" }) ?? "", /失效/);
 });
 
 test("numbered directory selections are scoped to the displayed page", () => {
@@ -323,33 +324,58 @@ test("numbered directory selections are scoped to the displayed page", () => {
     const page = state.claimReply(channel, "priority");
     assert.ok(page);
     assert.match(page.text, pattern);
-    const code = page.text.match(/\/pick (\S+)/u)?.[1];
-    assert.ok(code);
-    state.removeReply(page.id, deliveryReceipt(page, id));
-    return code;
+    state.removeReply(page.id, id);
   }
-  const first = receivePage("one", /next · Next page/);
-  const pick = (args: string): IncomingMessage => ({
+  receivePage("one", /引用本页回复 next/);
+  const quote = (replyToMessageId: string, text: string): IncomingMessage => ({
     channel,
     eventId: randomUUID(),
-    content: { type: "command", name: "pick", args },
+    content: { type: "text", text, replyToMessageId },
   });
-  state.accept(pick(`${first} next`), (row, action) => {
-    assert.equal(action.type, "cwdPage");
+  state.accept(quote("one", "11"), () => assert.fail("wrong page"));
+  receivePage("invalid", /序号无效/);
+  state.accept(quote("one", "prev"), () => assert.fail("no previous page"));
+  receivePage("invalid-page", /没有这一页/);
+  state.accept(quote("one", "next"), (row, action) => {
+    assert.equal(action.type, "page");
+    assert.equal(action.kind, "cwd");
     state.turnListPage(row.id, action);
     return undefined;
   });
-  const second = receivePage("two", /1\. \/project-9\nprev/);
-  assert.notEqual(first, second);
-  assert.match(state.accept(pick(`${first} 1`), () => assert.fail("stale page")) ?? "", /expired/);
-  state.accept(pick(`${second} 1`), (_row, action) => {
-    assert.equal(action.type, "cwd");
-    assert.equal(action.optionIndex, 10);
+  receivePage("two", /1\. \/project-9\n引用本页回复 prev/);
+  assert.match(state.accept(quote("one", "1"), () => assert.fail("stale page")) ?? "", /失效/);
+  state.accept(quote("two", "1"), (_row, action) => {
+    assert.deepEqual(action, {
+      type: "command",
+      name: "cwd",
+      args: "/project-9",
+      menuMessageId: "two",
+    });
     return undefined;
   });
 });
 
-test("WeChat approval codes target a single pending task and unquoted numbers cannot approve", () => {
+test("WeChat ignores late list results after reopening or leaving a menu", async () => {
+  const { state, send, read } = await weixinMenu();
+  await send("/menu");
+  read();
+  await send("0");
+  read();
+  const id = state.channelId(channel);
+  assert.ok(id);
+  const first = state.openList(id, "session");
+  const second = state.openList(id, "session");
+  assert.ok(first && second);
+  const result = { sessions: [{ id: "session", label: "Late" }], nextCursor: null };
+  state.fillSessions(id, first.id, 0, result);
+  assert.equal(state.claimReply(channel, "priority"), undefined);
+  await send("0");
+  assert.match(read(), /已退出菜单/);
+  state.fillSessions(id, second.id, 0, result);
+  assert.equal(state.claimReply(channel, "priority"), undefined);
+});
+
+test("WeChat quoted replies target a single pending task and unquoted numbers cannot approve", () => {
   const state = persistentState()();
   const claimed = new Set<number>();
   const tasks = ["one", "two"].map((name) => {
@@ -377,24 +403,24 @@ test("WeChat approval codes target a single pending task and unquoted numbers ca
     });
     const prompt = state.claimReply(channel, "priority");
     assert.ok(prompt);
-    state.removeReply(prompt.id, deliveryReceipt(prompt, name));
-    return { task, code: prompt.text.match(/\/pick (\S+)/u)?.[1] };
+    state.removeReply(prompt.id, name);
+    return task;
   });
   const [first, second] = tasks;
-  assert.ok(first?.code && second?.code);
+  assert.ok(first && second);
   const send = (content: IncomingMessage["content"]) =>
     state.accept({ channel, content, eventId: randomUUID() }, (row, action) => {
       assert.equal(action.type, "text");
       return state.answerInteraction(row.id, action);
     });
-  assert.match(send({ type: "text", text: "1" }) ?? "", /pick/);
-  assert.equal(state.claimInteraction(first.task.id), undefined);
-  assert.equal(state.claimInteraction(second.task.id), undefined);
-  send({ type: "command", name: "pick", args: `${first.code} 2` });
-  assert.deepEqual(state.claimInteraction(first.task.id)?.answer, { decision: "no" });
-  assert.equal(state.claimInteraction(second.task.id), undefined);
+  assert.match(send({ type: "text", text: "1" }) ?? "", /引用/);
+  assert.equal(state.claimInteraction(first.id), undefined);
+  assert.equal(state.claimInteraction(second.id), undefined);
+  send({ type: "text", text: "2", replyToMessageId: "one" });
+  assert.deepEqual(state.claimInteraction(first.id)?.answer, { decision: "no" });
+  assert.equal(state.claimInteraction(second.id), undefined);
   send({ type: "text", text: "1", replyToMessageId: "two" });
-  assert.deepEqual(state.claimInteraction(second.task.id)?.answer, { decision: "yes" });
+  assert.deepEqual(state.claimInteraction(second.id)?.answer, { decision: "yes" });
 });
 
 test("WeChat image and file uploads round-trip through encrypted CDN references without bot authorization", async (t) => {
@@ -454,7 +480,7 @@ test("WeChat only accepts bare numbers for a single delivered ordinary menu", ()
   const voice = (text: string) => receive({ type: 3, voice_item: { text } });
   const blocked = () => state.accept(number(), () => assert.fail("ambiguous selection"));
   const handle = (message: IncomingMessage) => {
-    let action: IncomingMessage["content"] | undefined;
+    let action: Action | undefined;
     state.accept(message, (_row, choice) => {
       action = choice;
       return undefined;
@@ -466,23 +492,36 @@ test("WeChat only accepts bare numbers for a single delivered ordinary menu", ()
   assert.ok(id);
   const options = [{ id: "codex", label: "Codex" }];
   state.openMenu(id, "agent", options);
-  assert.match(blocked() ?? "", /loading/);
+  assert.match(blocked() ?? "", /加载中/);
   const menu = state.claimReply(channel, "priority");
   assert.ok(menu);
-  state.removeReply(menu.id, deliveryReceipt(menu, "agent"));
-  assert.partialDeepStrictEqual(handle(number()), {
-    type: "agent",
-    optionIndex: 0,
-    messageId: "agent",
+  state.removeReply(menu.id, "agent");
+  assert.deepEqual(handle(number()), {
+    type: "command",
+    name: "agent",
+    args: "codex",
+    menuMessageId: "agent",
   });
-  for (const text of ["1", "/restart", "/pick abcdef12 1", "修复测试"])
+  for (const text of ["菜单", ...commands.map(({ zh }) => zh)])
+    assert.deepEqual(handle(receive({ type: 1, text_item: { text } })), { type: "text", text });
+  for (const text of ["1", "/restart", "/", "修复测试"])
     assert.deepEqual(handle(voice(text)), { type: "text", text, transcribed: true });
   assert.partialDeepStrictEqual(handle(voice(" ")), { type: "unsupported" });
   state.openMenu(id, "permissions", [{ id: "full", label: "Full" }]);
-  assert.match(blocked() ?? "", /pick/);
+  assert.match(blocked() ?? "", /引用/);
   state.setSession(id, process.cwd(), null);
   state.openMenu(id, "permissions", [{ id: "full", label: "Full" }]);
-  assert.match(blocked() ?? "", /pick/);
+  assert.match(blocked() ?? "", /引用/);
+});
+
+test("WeChat releases numbers when a menu cannot be delivered", async () => {
+  const { state, send } = await weixinMenu();
+  await send("/menu");
+  const menu = state.claimReply(channel, "priority");
+  assert.ok(menu);
+  state.removeReply(menu.id);
+  await send("1");
+  assert.equal(state.activeTasks(channel)[0]?.prompt, "1");
 });
 
 test("WeChat matches a full quoted approval when send returned no ID and rejects incomplete quotes", async (t) => {
@@ -490,15 +529,22 @@ test("WeChat matches a full quoted approval when send returned no ID and rejects
   const task = startTask(state);
   state.addInteraction(task.id, {
     id: randomUUID(),
-    text: "Run tests?",
+    text: "Run tests?\n".repeat(200),
     kind: "approval",
     blocking: true,
     expiresAt: null,
     choices: [{ id: "allow", label: "Run" }],
     questions: [],
   });
+  const first = state.claimReply(channel, "priority");
+  assert.ok(first && !first.promptEnd);
+  state.removeReply(first.id, "first");
+  const early = receive({ type: 1, text_item: { text: "1" }, ref_msg: { svr_id: "first" } });
+  assert.match(state.accept(early, () => assert.fail("options not delivered")) ?? "", /引用/);
+  assert.equal(state.claimInteraction(task.id), undefined);
   const prompt = state.claimReply(channel, "priority");
   assert.ok(prompt);
+  assert.equal(prompt.promptEnd, true);
   t.mock.method(globalThis, "fetch", async () => Response.json({ ret: 0, errmsg: "" }));
   const localId = await sendWeixinMessage(
     config,
@@ -506,7 +552,7 @@ test("WeChat matches a full quoted approval when send returned no ID and rejects
     "context",
     new AbortController().signal,
   );
-  state.removeReply(prompt.id, deliveryReceipt(prompt, localId));
+  state.removeReply(prompt.id, localId);
   const quote = (text?: string) =>
     receive({
       type: 1,
@@ -520,7 +566,7 @@ test("WeChat matches a full quoted approval when send returned no ID and rejects
     quote(prompt.text.slice(4)),
     receive({ type: 1, text_item: { text: "1" } }),
   ]) {
-    assert.match(state.accept(message, blocked) ?? "", /pick/);
+    assert.match(state.accept(message, blocked) ?? "", /引用/);
     assert.equal(state.claimInteraction(task.id), undefined);
   }
   state.accept(quote(prompt.text), (row, action) => {
@@ -529,7 +575,7 @@ test("WeChat matches a full quoted approval when send returned no ID and rejects
     return state.answerInteraction(row.id, action);
   });
   assert.deepEqual(state.claimInteraction(task.id)?.answer, { decision: "allow" });
-  assert.match(state.accept(quote(prompt.text), blocked) ?? "", /expired/);
+  assert.match(state.accept(quote(prompt.text), blocked) ?? "", /失效/);
 });
 
 test("WeChat keeps Markdown readable and preserves code and diff signs on every page", () => {
@@ -642,3 +688,143 @@ test("WeChat resumes polling after a transient error and releases the pause on r
   assert.deepEqual(statuses, ["reconnecting", "reconnecting", "online", "stopped"]);
   assert.equal(restored.pollingState(channel).cursor, "fresh");
 });
+
+async function weixinMenu() {
+  const state = persistentState("agy")();
+  const agents = await createAgentRegistry({
+    defaultAgent: "agy",
+    agents: { agy: { path: process.execPath } },
+    enabledIms: ["weixin"],
+    im: {},
+  });
+  let restarts = 0;
+  let updates = 0;
+  const relay = createRelayService({
+    state,
+    agents,
+    imStatuses: () => [],
+    restart: () => {
+      restarts++;
+    },
+    updates: {
+      version: "test",
+      check: () => assert.fail("unexpected update check"),
+      async upgrade() {
+        updates++;
+        return { status: "up-to-date", current: "test" };
+      },
+    },
+  });
+  function send(text: string, quote?: string, quotedText?: string) {
+    return relay.handleMessage(
+      receive({
+        type: 1,
+        text_item: { text },
+        ...(quote && {
+          ref_msg: { svr_id: quote, message_item: { text_item: { text: quotedText } } },
+        }),
+      }),
+    );
+  }
+  function read(id: string = randomUUID()) {
+    const reply = state.claimReply(channel, "priority");
+    assert.ok(reply);
+    state.removeReply(reply.id, id);
+    return reply.text;
+  }
+  return { state, send, read, restarts: () => restarts, updates: () => updates };
+}
+
+test("WeChat command menu uses the native menu registry, closes before a submenu and exits with 0", async () => {
+  const { state, send, read } = await weixinMenu();
+  await send("/");
+  const menu = read("root");
+  assert.deepEqual(
+    Array.from(menu.matchAll(/^\d+\. \/(\w+)/gmu), (match) => match[1]),
+    commandMenu({ choices: "buttons" }).map((item) => item.command),
+  );
+  assert.match(menu, /【会话】[\s\S]*【任务】[\s\S]*【设置】/);
+  assert.match(menu, /5\. \/agent/);
+  await send("5");
+  assert.match(read("agent"), /1\. ✓ Antigravity/);
+  await send("1");
+  assert.match(read(), /✓ Agent/);
+  await send("/menu");
+  assert.equal(read("second"), menu);
+  await send("1", "root", menu);
+  assert.match(read(), /失效/);
+  await send("0");
+  assert.match(read(), /已退出菜单/);
+  await send("1");
+  assert.equal(state.activeTasks(channel)[0]?.prompt, "1");
+});
+
+test("WeChat routes ordinary text to the agent and keeps approvals separate from menus", async () => {
+  const { state, send, read } = await weixinMenu();
+  await send("模型");
+  const task = state.claimTask(channel, new Set());
+  assert.equal(task?.prompt, "模型");
+  state.markRunning(task.id, "run");
+  state.addInteraction(task.id, {
+    id: randomUUID(),
+    kind: "approval",
+    text: "Approve?",
+    choices: [{ id: "yes", label: "OK" }],
+    questions: [],
+    blocking: true,
+    expiresAt: null,
+  });
+  read("approval");
+  await send("/permissions");
+  assert.match(read(), /Permissions/);
+  await send("/menu");
+  read("commands");
+  await send("1");
+  assert.match(read(), /引用/);
+  assert.equal(state.claimInteraction(task.id), undefined);
+  await send("14", "commands");
+  assert.match(read(), /\/help/);
+  await send("1", "approval");
+  assert.deepEqual(state.claimInteraction(task.id)?.answer, { decision: "yes" });
+});
+
+test("WeChat rejects selections from an expired command menu", async (t) => {
+  const { send, read, restarts } = await weixinMenu();
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  await send("/menu");
+  read("menu");
+  t.mock.timers.tick(600_001);
+  await send("13", "menu");
+  assert.match(read(), /失效/);
+  assert.equal(restarts(), 0);
+});
+
+for (const source of ["slash commands", "the numbered menu"]) {
+  test(`WeChat runs restart, update and interrupt directly from ${source}`, async () => {
+    const { state, send, read, restarts, updates } = await weixinMenu();
+    async function invoke(command: string, number: string) {
+      if (source === "slash commands") return send(command);
+      await send("/start");
+      assert.ok(read().includes(`${number}. ${command} `));
+      return send(number);
+    }
+
+    await invoke("/restart", "13");
+    assert.equal(restarts(), 1);
+    assert.match(read(), /Tellrun restarted/);
+
+    await invoke("/update", "12");
+    assert.equal(updates(), 1);
+    assert.match(read(), /Checking for Tellrun updates/);
+    assert.match(read(), /already up to date/);
+
+    const task = startTask(state);
+    await invoke("/update", "12");
+    assert.match(read(), /Wait for all tasks/);
+    assert.equal(updates(), 1);
+    await invoke("/interrupt", "9");
+    assert.ok(read().includes(`Interrupt requested for task #${task.id}`));
+    assert.equal(state.activeTasks(channel)[0]?.status, "cancelling");
+    assert.equal(state.claimReply(channel, "priority"), undefined);
+  });
+}

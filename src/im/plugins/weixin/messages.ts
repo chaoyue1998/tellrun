@@ -1,7 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { parseChatText } from "../../../core/commands.js";
-import type { Attachment, ChannelIdentity, IncomingMessage } from "../../../core/types.js";
+import {
+  type Attachment,
+  type ChannelIdentity,
+  type IncomingMessage,
+  localMessageIdPrefix,
+} from "../../../core/types.js";
 import type { ImReply } from "../../plugin.js";
 import { botRequest, WeixinError } from "./api.js";
 import { uploadWeixinAttachment, weixinAttachment } from "./attachments.js";
@@ -72,12 +77,8 @@ function incomingContent(items: z.infer<typeof itemSchema>[]): IncomingMessage["
   // Speech recognition must never select an option, approve a request or run a chat command.
   if (transcribed) return { type: "text", text, transcribed };
   const id = quote?.svr_id || quote?.message_item?.msg_id || undefined;
-  const content = parseChatText(text, id, "numbered");
-  if (quote && content.type === "text") {
-    const original = quote.message_item?.text_item?.text;
-    if (original || !id) content.replyToText = original ?? "";
-  }
-  return content;
+  const original = quote?.message_item?.text_item?.text ?? (quote && !id ? "" : undefined);
+  return parseChatText(text, id, "numbered", original);
 }
 
 export function readWeixinMessage(
@@ -131,7 +132,7 @@ export async function sendWeixinMessage(
   };
   try {
     const sent = await botRequest(config, "sendmessage", { msg }, sentSchema, signal);
-    return sent.message_id || (reply.attachment ? "" : clientId);
+    return sent.message_id || (reply.attachment ? "" : localMessageIdPrefix + clientId);
   } catch (error) {
     if (
       error instanceof WeixinError &&

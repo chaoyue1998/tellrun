@@ -1,126 +1,163 @@
 import type { State } from "./schema.js";
-import { type AgentOption, type IncomingMessage, listPageSize, type MessageId } from "./types.js";
+import {
+  type AgentModel,
+  type AgentOption,
+  type ImCapabilities,
+  type IncomingMessage,
+  listPageSize,
+  localMessageIdPrefix,
+  type MessageId,
+} from "./types.js";
 
-type Channel = State["channels"][number];
-type Content = IncomingMessage["content"];
+export const menuFields = {
+  command: "commandMenu",
+  agent: "agentMenu",
+  permissions: "permissionMenu",
+  model: "modelMenu",
+  session: "sessionMenu",
+  cwd: "cwdMenu",
+} as const;
 
-// Include the page or question so an earlier reply cannot act on a different set of options.
-function choiceCode(id: string, index?: number) {
-  return id.slice(0, 8) + (index === undefined ? "" : `-${index + 1}`);
-}
+export type Channel = State["channels"][number];
+export type MenuKind = keyof typeof menuFields;
+export type Menu = NonNullable<Channel[(typeof menuFields)[MenuKind]]>;
+type OpenMenu = { kind: MenuKind; menu: Menu };
+type Input = IncomingMessage["content"];
 
-export function choiceHint(id: string, index?: number, freeText = false) {
-  const answer = freeText ? "a number or your answer" : "the option number";
-  return `Quote this message with ${answer}, or send /pick ${choiceCode(id, index)} <answer>.`;
-}
+// Session IDs, command arguments and settings come from the displayed options.
+export type Action =
+  | Exclude<Input, { type: "menu" | "command" }>
+  | (Extract<Input, { type: "command" }> & { menuMessageId?: MessageId })
+  | { type: "session"; id: string }
+  | { type: "page"; kind: "session" | "cwd"; id: string; page: number }
+  | {
+      type: "model" | "permissions";
+      id: string;
+      option: AgentOption | AgentModel;
+      messageId: MessageId;
+    };
 
-export interface MenuOptions {
-  id: string;
-  options: AgentOption[];
-  page?: number;
-  cursors?: (string | null)[];
-}
+const kinds = Object.keys(menuFields) as MenuKind[];
 
-export function menuPage(menu: MenuOptions) {
-  // Agents page the session list at the source. Directory lists are paged locally.
-  const offset = menu.cursors ? 0 : (menu.page ?? 0) * listPageSize;
-  const options =
-    menu.page === undefined ? menu.options : menu.options.slice(offset, offset + listPageSize);
-  const pages = menu.cursors?.length ?? Math.ceil(menu.options.length / listPageSize);
-  return { offset, options, pages };
-}
-
-export function numberedMenu(menu: MenuOptions, allowDirect: boolean) {
-  const { options, pages } = menuPage(menu);
-  const lines = options.map((option, index) => `${index + 1}. ${option.label}`);
-  if (menu.page !== undefined) {
-    if (menu.page > 0) lines.push("prev · Previous page");
-    if (menu.page + 1 < pages) lines.push("next · Next page");
+export function openMenus(channel: Channel) {
+  const result: OpenMenu[] = [];
+  for (const kind of kinds) {
+    const menu = channel[menuFields[kind]];
+    if (menu) result.push({ kind, menu });
   }
-  if (allowDirect) lines.push("If this is the only open menu or request, just send the number.");
-  return [...lines, choiceHint(menu.id, menu.page)].join("\n");
+  return result;
 }
 
-export function resolveNumberedChoice(
+export function findMenu(channel: Channel, id: string | undefined) {
+  if (id) return openMenus(channel).find(({ menu }) => menu.id === id);
+}
+
+export function menuPage(menu: Menu) {
+  const { options } = menu;
+  if (!("page" in menu)) return { options, page: 0, pages: 1 };
+  const { page } = menu;
+  // Session results are already paged by the agent. Directories are paged locally.
+  if ("cursors" in menu) return { options, page, pages: menu.cursors.length };
+  const start = page * listPageSize;
+  return {
+    options: options.slice(start, start + listPageSize),
+    page,
+    pages: Math.ceil(options.length / listPageSize),
+  };
+}
+
+export function numberedMenu(menu: Menu, allowDirect: boolean) {
+  const { options, page, pages } = menuPage(menu);
+  const lines = options.map((option, index) => `${index + 1}. ${option.label}`);
+  if (page > 0) lines.push("引用本页回复 prev 查看上一页。");
+  if (page + 1 < pages) lines.push("引用本页回复 next 查看下一页。");
+  lines.push(
+    allowDirect
+      ? "回复数字选择，0 退出。有其他菜单或待处理请求时，请引用本条消息回复。"
+      : "请引用本条消息回复选项序号。",
+  );
+  return lines.join("\n");
+}
+
+const expired = "选项已失效或无法匹配。请引用最新消息回复，或重新打开菜单。";
+const expiredButton = "Menu expired. Reopen it and try again.";
+const exitMenu = { type: "command", name: "menu", args: "0" } as const;
+
+function select({ kind, menu }: OpenMenu, answer: string, button: boolean): Action | string {
+  const message = menu.messages[0];
+  if (!message || ("loading" in menu && menu.loading))
+    return button ? expiredButton : "菜单加载中，请在收到选项后重试。";
+  if (!button && answer === "0") return exitMenu;
+
+  const { page, pages, options } = menuPage(menu);
+  if ((kind === "session" || kind === "cwd") && (answer === "prev" || answer === "next")) {
+    const target = page + (answer === "next" ? 1 : -1);
+    if (target < 0 || target >= pages) return button ? "Invalid page." : "没有这一页。";
+    return { type: "page", kind, id: menu.id, page: target };
+  }
+  const option = options[Number(answer) - 1];
+  if (!/^[1-9]\d*$/u.test(answer) || !option)
+    return button ? "Invalid choice." : "序号无效，请按菜单中的编号选择。";
+  if (kind === "command") return { type: "command", name: option.id, args: "" };
+  if (kind === "session") return { type: "session", id: option.id };
+  if (kind === "cwd" || kind === "agent")
+    return { type: "command", name: kind, args: option.id, menuMessageId: message.messageId };
+  return { type: kind, id: menu.id, option, messageId: message.messageId };
+}
+
+export function resolveChoice(
   state: Pick<State, "interactions" | "tasks">,
   channel: Channel,
-  input: Content,
-): Content | string {
-  if (input.type === "text" && input.transcribed) return input;
-  const pick = input.type === "command" && input.name === "pick";
-  const quote = input.type === "text" ? input.replyToMessageId : undefined;
-  const quotedText = input.type === "text" ? input.replyToText : undefined;
-  const direct = !pick && quote === undefined && quotedText === undefined;
-  if (direct && (input.type !== "text" || !/^[1-9]\d*$/u.test(input.text.trim()))) return input;
-  const match = pick ? input.args.match(/^(\S+)\s+([\s\S]+)$/u) : undefined;
-  const answer = (input.type === "text" ? input.text : match?.[2])?.trim();
-  if (!answer) return "Use /pick <code> <answer> with the code shown in the message.";
-
-  function matches(id: string, message: { messageId: MessageId; text: string }, index?: number) {
-    const code = choiceCode(id, index);
-    if (pick) return match?.[1] === code;
-    if (quote === message.messageId) return true;
-    // Some transports omit the server ID on send. Only accept the full delivered
-    // prompt, including this page's code. A partial quote must not resolve a request.
-    return quotedText === message.text && quotedText.includes(`/pick ${code} <answer>`);
-  }
-
+  input: Input,
+  choices: ImCapabilities["choices"],
+): Action | string {
   const now = Date.now();
+  if (input.type === "menu") {
+    const target = findMenu(channel, input.id);
+    if (
+      choices !== "buttons" ||
+      !target ||
+      target.kind === "command" ||
+      target.menu.expiresAt <= now ||
+      target.menu.messages[0]?.messageId !== input.messageId
+    )
+      return expiredButton;
+    return select(target, input.answer, true);
+  }
+  if (input.type !== "text" || input.transcribed || choices !== "numbered") return input;
+
+  const { replyToMessageId, replyToText } = input;
+  const direct = replyToMessageId === undefined && replyToText === undefined;
+  const answer = input.text.trim();
+  if (direct && !/^\d+$/u.test(answer)) return input;
+  const menus = openMenus(channel).filter(({ menu }) => menu.expiresAt > now);
   const pending = state.interactions.filter(
-    (interaction) =>
-      interaction.status === "pending" &&
-      (interaction.expiresAt === null || interaction.expiresAt > now) &&
-      state.tasks.some((task) => task.id === interaction.taskId && task.channelId === channel.id),
+    (item) =>
+      item.status === "pending" &&
+      (item.expiresAt === null || item.expiresAt > now) &&
+      state.tasks.some((task) => task.id === item.taskId && task.channelId === channel.id),
   );
-  const menus = [
-    ["agent", channel.agentMenu],
-    ["permissions", channel.permissionMenu],
-    ["model", channel.modelMenu],
-    ["session", channel.sessionMenu],
-    ["cwd", channel.cwdMenu],
-  ] as const;
   if (direct) {
-    const current = menus.filter(([, menu]) => menu && menu.expiresAt > now);
-    if (!current.length && !pending.length) return input;
-    const only = current[0];
-    if (pending.length || current.length !== 1 || !only || only[0] === "permissions")
-      return "Quote the specific prompt or send /pick <code> <answer>.";
-    if (!only[1]?.messages.length || ("loading" in only[1] && only[1].loading))
-      return "Menu loading. Wait for the options, then try again.";
+    if (answer === "0" && menus.length) return exitMenu;
+    if (!menus.length && !pending.length) return input;
+    const only = menus[0];
+    if (pending.length || menus.length !== 1 || !only || only.kind === "permissions")
+      return "请引用对应消息回复。";
+    return select(only, answer, false);
   }
 
-  const actions: Content[] = [];
-  for (const interaction of pending) {
-    const message = interaction.messages.findLast((row) =>
-      matches(interaction.id, row, row.questionIndex),
-    );
-    if (message) actions.push({ type: "text", text: answer, replyToMessageId: message.messageId });
+  // Only fall back to a full quote when one side lacks a server ID.
+  function matches(message: { messageId: MessageId; text: string }) {
+    if (
+      replyToMessageId !== undefined &&
+      !String(message.messageId).startsWith(localMessageIdPrefix)
+    )
+      return replyToMessageId === message.messageId;
+    return replyToText === message.text;
   }
-
-  for (const [type, menu] of menus) {
-    if (!menu || menu.expiresAt <= now || ("loading" in menu && menu.loading)) continue;
-    const page = "page" in menu ? menu.page : undefined;
-    const message = menu.messages.at(-1);
-    if (!message || (!direct && !matches(menu.id, message, page))) continue;
-    const { messageId } = message;
-    if (page !== undefined && (answer === "prev" || answer === "next")) {
-      actions.push({
-        type: type === "session" ? "sessionPage" : "cwdPage",
-        id: menu.id,
-        messageId,
-        page: page + (answer === "next" ? 1 : -1),
-      });
-      continue;
-    }
-    const index = Number(answer) - 1;
-    const { offset, options } = menuPage(menu);
-    const option = options[index];
-    if (!/^[1-9]\d*$/u.test(answer) || !option)
-      return "Invalid choice. Reply with one of the listed options.";
-    if (type === "session") actions.push({ type, id: option.id });
-    else actions.push({ type, id: menu.id, messageId, optionIndex: offset + index });
-  }
-  return actions.length === 1 && actions[0]
-    ? actions[0]
-    : "Choice expired or unavailable. Send /pick <code> <answer> from the current prompt or reopen the menu.";
+  const requests = pending.flatMap((item) => item.messages.filter(matches));
+  const targets = menus.filter(({ menu }) => menu.messages.some(matches));
+  if (requests.length + targets.length !== 1) return expired;
+  if (requests[0]) return { type: "text", text: answer, replyToMessageId: requests[0].messageId };
+  return targets[0] ? select(targets[0], answer, false) : expired;
 }

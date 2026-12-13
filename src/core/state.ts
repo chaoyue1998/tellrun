@@ -1,4 +1,4 @@
-import { choiceHint, resolveNumberedChoice } from "./choices.js";
+import { type Action, type Channel, findMenu, openMenus, resolveChoice } from "./choices.js";
 import { createCrons } from "./cron.js";
 import { createMenus } from "./menus.js";
 import { splitReply } from "./reply-text.js";
@@ -162,7 +162,7 @@ export function createState(options: {
       (row) => row.attachment && row.afterId === id && row.taskId === reply.taskId,
     );
     if (next && target) next.failureTarget = target;
-    return channelId;
+    return reply;
   }
 
   function replyRetryAt(source: Pick<ChannelIdentity, "platform" | "accountId">) {
@@ -188,11 +188,7 @@ export function createState(options: {
         | "interactionId"
         | "questionIndex"
         | "messageId"
-        | "permissionMenuId"
-        | "modelMenuId"
-        | "agentMenuId"
-        | "sessionMenuId"
-        | "cwdMenuId"
+        | "menuId"
         | "markdown"
         | "resendOnMissingEdit"
         | "priority"
@@ -237,12 +233,7 @@ export function createState(options: {
         retryAt: Date.now(),
         ...delivery,
         ...(index && delivery.taskId ? { messageId: undefined } : {}),
-        ...(delivery.permissionMenuId ||
-        delivery.modelMenuId ||
-        delivery.agentMenuId ||
-        delivery.sessionMenuId ||
-        delivery.cwdMenuId ||
-        (delivery.interactionId && delivery.messageId === undefined)
+        ...(delivery.menuId || (delivery.interactionId && delivery.messageId === undefined)
           ? { promptEnd: index === parts.length - 1 }
           : {}),
       });
@@ -369,20 +360,12 @@ export function createState(options: {
       ),
   });
 
-  function setAgent(
-    channelId: number,
-    nextAgent: string,
-    options: { reply?: string; keepMessageId?: MessageId } = {},
-  ) {
-    update(() => {
+  function setAgent(channelId: number, nextAgent: string, label?: string, messageId?: MessageId) {
+    return update(() => {
       const channel = state.channels.find((item) => item.id === channelId);
       if (!channel) return;
       const previousAgent = channel.agent;
-      closeMenu(channelId, "agentMenu", options.keepMessageId);
-      closeMenu(channelId, "permissionMenu");
-      closeMenu(channelId, "modelMenu");
-      closeMenu(channelId, "sessionMenu");
-      closeMenu(channelId, "cwdMenu");
+      closeMenus(channel, messageId);
       if (previousAgent !== nextAgent) {
         channel.agentStates[previousAgent] = {
           cwd: channel.cwd,
@@ -402,30 +385,19 @@ export function createState(options: {
         channel.model = sameCwd ? (restored?.model ?? null) : null;
         channel.reasoningEffort = sameCwd ? (restored?.reasoningEffort ?? null) : null;
       }
-      if (options.reply)
-        enqueueReply(
-          channelId,
-          options.reply,
-          options.keepMessageId !== undefined ? { messageId: options.keepMessageId } : {},
-        );
+      if (!label) return;
+      const session = channel.sessionId
+        ? (channel.sessionName ?? "Selected")
+        : "New session (send a message or use /list)";
+      const summary = `Agent: ${label}\nDirectory: ${channel.cwd}\nSession: ${session}`;
+      if (messageId === undefined) return summary;
+      enqueueReply(channelId, `✓ ${summary}`, { messageId });
     });
   }
 
-  const { closeMenu, ...menus } = createMenus({
+  const { closeMenu, closeMenus, ...menus } = createMenus({
     read: () => state,
     update,
-    switchAgent: (channelId, agentId, label, keepMessageId) => {
-      const channel = state.channels.find((item) => item.id === channelId);
-      const restored = channel?.agent === agentId ? channel : channel?.agentStates[agentId];
-      const session =
-        restored?.cwd === channel?.cwd && restored?.sessionId
-          ? (restored.sessionName ?? "Selected")
-          : "New session (send a message or use /list)";
-      setAgent(channelId, agentId, {
-        ...(keepMessageId !== undefined ? { keepMessageId } : {}),
-        reply: `✓ Agent: ${label}\nDirectory: ${channel?.cwd ?? options.cwd}\nSession: ${session}`,
-      });
-    },
     enqueueReply,
     capabilitiesFor,
   });
@@ -588,21 +560,9 @@ export function createState(options: {
     },
     accept(
       message: IncomingMessage,
-      handle: (
-        channel: State["channels"][number],
-        content: IncomingMessage["content"],
-      ) => string | undefined,
+      handle: (channel: Channel, content: Action) => string | undefined,
     ) {
-      const callback = [
-        "interaction",
-        "permissions",
-        "model",
-        "agent",
-        "session",
-        "sessionPage",
-        "cwd",
-        "cwdPage",
-      ].includes(message.content.type);
+      const callback = message.content.type === "menu" || message.content.type === "interaction";
       const existing = state.channels.find(
         (channel) =>
           channel.platform === message.channel.platform &&
@@ -656,16 +616,11 @@ export function createState(options: {
           eventId: message.eventId,
           ...(ttl !== undefined ? { expiresAt: now + ttl } : {}),
         });
-        const content =
-          choices === "numbered"
-            ? resolveNumberedChoice(state, channel, message.content)
-            : message.content;
-        const before = replyId;
+        const content = resolveChoice(state, channel, message.content, choices);
+        if (typeof content !== "string" && content.type === "command" && channel.commandMenu)
+          closeMenu(channel, "command");
         const reply = typeof content === "string" ? content : handle(channel, content);
-        // Button callbacks have their own acknowledgement. A text selection can already
-        // have queued its next menu or confirmation during the same state update.
-        if (!callback && (content === message.content || replyId === before))
-          enqueueReply(channel.id, reply);
+        if (!callback) enqueueReply(channel.id, reply);
         return reply;
       });
     },
@@ -720,11 +675,7 @@ export function createState(options: {
           }
           if (session?.id && session.label !== undefined)
             channel.sessionName = normalizeSessionName(session.label);
-          closeMenu(channelId, "agentMenu");
-          closeMenu(channelId, "permissionMenu");
-          closeMenu(channelId, "modelMenu");
-          closeMenu(channelId, "sessionMenu");
-          closeMenu(channelId, "cwdMenu");
+          closeMenus(channel);
           if (cwd !== channel.cwd) {
             channel.permissionMode = null;
             channel.model = null;
@@ -999,7 +950,7 @@ export function createState(options: {
           const prompt =
             choices === "buttons"
               ? "Choose below."
-              : `${request.choices.map((choice, i) => `${i + 1}. ${choice.label}`).join("\n")}\n${choices === "numbered" ? choiceHint(request.id) : "Reply to this message with the option number."}`;
+              : `${request.choices.map((choice, i) => `${i + 1}. ${choice.label}`).join("\n")}\n${choices === "numbered" ? "请引用本条消息回复选项序号。" : "Reply to this message with the option number."}`;
           enqueueReply(
             task.channelId,
             `${taskHeading(task, agentLabel)}\n\nApproval\n${request.text}\n\n${prompt}`,
@@ -1009,8 +960,10 @@ export function createState(options: {
           for (const [index, question] of request.questions.entries()) {
             const instruction =
               choices === "numbered"
-                ? choiceHint(request.id, index, question.allowText)
-                : `${choices === "buttons" && question.options.length ? "Pick an option or reply" : "Reply"}${question.allowText ? " to this message." : " with the option number or label."}`;
+                ? question.allowText
+                  ? "请引用本条消息回复答案。"
+                  : "请引用本条消息回复选项序号。"
+                : `${choices === "buttons" && question.options.length ? "Choose an option or reply" : "Reply"}${question.allowText ? " to this message." : " with the option number or label."}`;
             enqueueReply(
               task.channelId,
               `${taskHeading(task, agentLabel)}\n\nQuestion ${index + 1}/${request.questions.length}\n${question.header}\n${question.question}${question.options.map((option, i) => `\n\n${i + 1}. ${option.label}\n${option.description}`).join("")}\n\n${instruction}\nAnswer all questions to submit.`,
@@ -1149,24 +1102,9 @@ export function createState(options: {
           setAgent(channel.id, defaultAgent);
         }
       }
-      if (
-        state.channels.some(
-          (channel) =>
-            channel.agentMenu ||
-            channel.permissionMenu ||
-            channel.modelMenu ||
-            channel.sessionMenu ||
-            channel.cwdMenu,
-        )
-      )
+      if (state.channels.some((channel) => openMenus(channel).length))
         update(() => {
-          for (const channel of state.channels) {
-            closeMenu(channel.id, "agentMenu");
-            closeMenu(channel.id, "permissionMenu");
-            closeMenu(channel.id, "modelMenu");
-            closeMenu(channel.id, "sessionMenu");
-            closeMenu(channel.id, "cwdMenu");
-          }
+          for (const channel of state.channels) closeMenus(channel);
         });
       for (const task of state.tasks.filter(
         (task) => activeTaskStatuses.has(task.status) && task.status !== "queued",
@@ -1210,12 +1148,11 @@ export function createState(options: {
       source: Pick<ChannelIdentity, "platform" | "accountId" | "userId">,
       kind: "priority" | "text" | "attachment" = "text",
     ) {
-      const channels = state.channels.filter(
-        (channel) =>
-          channel.platform === source.platform &&
-          channel.accountId === source.accountId &&
-          channel.userId === source.userId,
-      );
+      const matches = (channel: Channel) =>
+        channel.platform === source.platform &&
+        channel.accountId === source.accountId &&
+        channel.userId === source.userId;
+      const channels = state.channels.filter(matches);
       if (
         !channels.length ||
         replyRetryAt(source) > Date.now() ||
@@ -1227,18 +1164,13 @@ export function createState(options: {
         )
       )
         return;
-      for (const channel of channels) {
-        if (channel.agentMenu && channel.agentMenu.expiresAt <= Date.now())
-          update(() => closeMenu(channel.id, "agentMenu"));
-        if (channel.permissionMenu && channel.permissionMenu.expiresAt <= Date.now())
-          update(() => closeMenu(channel.id, "permissionMenu"));
-        if (channel.modelMenu && channel.modelMenu.expiresAt <= Date.now())
-          update(() => closeMenu(channel.id, "modelMenu"));
-        if (channel.sessionMenu && channel.sessionMenu.expiresAt <= Date.now())
-          update(() => closeMenu(channel.id, "sessionMenu"));
-        if (channel.cwdMenu && channel.cwdMenu.expiresAt <= Date.now())
-          update(() => closeMenu(channel.id, "cwdMenu"));
-      }
+      const now = Date.now();
+      if (channels.some((channel) => openMenus(channel).some(({ menu }) => menu.expiresAt <= now)))
+        update(() => {
+          for (const channel of state.channels.filter(matches))
+            for (const { kind, menu } of openMenus(channel))
+              if (menu.expiresAt <= now) closeMenu(channel, kind);
+        });
       for (const reply of state.outbox) {
         if (
           reply.priority !== (kind === "priority") ||
@@ -1256,11 +1188,7 @@ export function createState(options: {
         )
           continue;
         const channel = state.channels.find((channel) => channel.id === reply.channelId);
-        if (
-          channel?.platform === source.platform &&
-          channel.accountId === source.accountId &&
-          channel.userId === source.userId
-        ) {
+        if (channel && matches(channel)) {
           if (
             reply.retryAt > Date.now() ||
             (reply.afterId !== undefined &&
@@ -1288,113 +1216,57 @@ export function createState(options: {
             chatId: channel.chatId,
             supportsButtons: capabilitiesFor(channel.platform).choices === "buttons",
             interaction,
-            permissionMenu:
-              channel.permissionMenu?.id === reply.permissionMenuId
-                ? channel.permissionMenu
-                : undefined,
-            modelMenu: channel.modelMenu?.id === reply.modelMenuId ? channel.modelMenu : undefined,
-            agentMenu: channel.agentMenu?.id === reply.agentMenuId ? channel.agentMenu : undefined,
-            sessionMenu:
-              channel.sessionMenu?.id === reply.sessionMenuId ? channel.sessionMenu : undefined,
-            cwdMenu: channel.cwdMenu?.id === reply.cwdMenuId ? channel.cwdMenu : undefined,
+            menu: findMenu(channel, reply.menuId)?.menu,
           });
         }
       }
     },
-    removeReply(
-      id: number,
-      delivery?: {
-        messageId: MessageId;
-        text: string;
-        interactionId?: string;
-        questionIndex?: number;
-        permissionMenuId?: string;
-        modelMenuId?: string;
-        agentMenuId?: string;
-        sessionMenuId?: string;
-        cwdMenuId?: string;
-      },
-      failureNotice?: string,
-      unconfirmed = false,
-    ) {
+    removeReply(id: number, messageId?: MessageId, failureNotice?: string, unconfirmed = false) {
       update(() => {
-        const channelId = settleReply(id, delivery?.messageId, failureNotice, unconfirmed);
-        if (
-          (delivery?.permissionMenuId ||
-            delivery?.modelMenuId ||
-            delivery?.agentMenuId ||
-            delivery?.sessionMenuId ||
-            delivery?.cwdMenuId) &&
-          channelId !== undefined
-        ) {
-          const channel = state.channels.find((item) => item.id === channelId);
-          const menu = delivery.cwdMenuId
-            ? channel?.cwdMenu
-            : delivery.sessionMenuId
-              ? channel?.sessionMenu
-              : delivery.agentMenuId
-                ? channel?.agentMenu
-                : delivery.modelMenuId
-                  ? channel?.modelMenu
-                  : channel?.permissionMenu;
-          if (
-            menu &&
-            menu.id ===
-              (delivery.cwdMenuId ??
-                delivery.sessionMenuId ??
-                delivery.agentMenuId ??
-                delivery.modelMenuId ??
-                delivery.permissionMenuId) &&
-            menu.expiresAt > Date.now()
-          ) {
-            if (!menu.messages.some((message) => message.messageId === delivery.messageId))
-              menu.messages.push({
-                messageId: delivery.messageId,
-                text: delivery.text,
-              });
+        const reply = settleReply(id, messageId, failureNotice, unconfirmed);
+        if (!reply || (!reply.menuId && !reply.interactionId)) return;
+        const { channelId, menuId, interactionId, questionIndex, text } = reply;
+        const channel = state.channels.find((item) => item.id === channelId);
+        if (!channel) return;
+        if (menuId) {
+          const active = findMenu(channel, menuId);
+          if (messageId === undefined) {
+            if (active) closeMenu(channel, active.kind);
+            return;
+          }
+          if (!reply.promptEnd) return;
+          if (active && active.menu.expiresAt > Date.now()) {
+            active.menu.messages = [{ messageId, text }];
           } else if (
-            channel &&
             capabilitiesFor(channel.platform).editMessages &&
             !state.outbox.some(
-              (reply) => reply.channelId === channelId && reply.messageId === delivery.messageId,
+              (item) => item.channelId === channelId && item.messageId === messageId,
             )
           )
-            enqueueReply(channelId, delivery.text, { messageId: delivery.messageId });
+            enqueueReply(channelId, text, { messageId });
+          return;
         }
-        const interaction = state.interactions.find((item) => item.id === delivery?.interactionId);
-        const task = state.tasks.find((task) => task.id === interaction?.taskId);
-        if (interaction && task && delivery) {
-          interaction.messages.push({
-            messageId: delivery.messageId,
-            text: delivery.text,
-            ...(delivery.questionIndex !== undefined
-              ? { questionIndex: delivery.questionIndex }
-              : {}),
-          });
-          const channel = state.channels.find((row) => row.id === task.channelId);
-          if (channel && !capabilitiesFor(channel.platform).editMessages) return;
-          if (
-            interaction.status !== "pending" ||
-            (interaction.expiresAt !== null && interaction.expiresAt <= Date.now()) ||
-            (delivery.questionIndex !== undefined &&
-              interaction.questions[delivery.questionIndex]?.answer !== null)
-          )
-            enqueueReply(
-              task.channelId,
-              formatInteractionMessage(
-                interaction,
-                delivery,
-                interaction.resolution ?? "Request closed.",
-              ),
-              {
-                interactionId: interaction.id,
-                messageId: delivery.messageId,
-                ...(delivery.questionIndex !== undefined
-                  ? { questionIndex: delivery.questionIndex }
-                  : {}),
-              },
-            );
-        }
+        // Only the last part contains the options and can accept an answer.
+        if (messageId === undefined || !reply.promptEnd) return;
+        const interaction = state.interactions.find((item) => item.id === interactionId);
+        if (!interaction) return;
+        const message = { messageId, text, questionIndex };
+        interaction.messages.push(message);
+        if (!capabilitiesFor(channel.platform).editMessages) return;
+        if (
+          interaction.status !== "pending" ||
+          (interaction.expiresAt !== null && interaction.expiresAt <= Date.now()) ||
+          (questionIndex !== undefined && interaction.questions[questionIndex]?.answer !== null)
+        )
+          enqueueReply(
+            channelId,
+            formatInteractionMessage(
+              interaction,
+              message,
+              interaction.resolution ?? "Request closed.",
+            ),
+            { interactionId, messageId, questionIndex },
+          );
       });
     },
     retryReply(id: number, seconds: number, retryAll = false) {

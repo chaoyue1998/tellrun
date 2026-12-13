@@ -3,9 +3,11 @@ import test from "node:test";
 import { LarkChannel } from "@larksuite/channel";
 import { Client, EventDispatcher } from "@larksuiteoapi/node-sdk";
 import { pino } from "pino";
+import type { Action } from "../src/core/choices.js";
 import { commandMenu } from "../src/core/commands.js";
 import { createState } from "../src/core/state.js";
-import type { IncomingMessage } from "../src/core/types.js";
+import type { ChannelIdentity } from "../src/core/types.js";
+import { replyButtons } from "../src/im/buttons.js";
 import { feishuSdkLogger } from "../src/im/plugins/feishu/config.js";
 import { createFeishuConnection } from "../src/im/plugins/feishu/connection.js";
 import { feishuPlugin } from "../src/im/plugins/feishu/index.js";
@@ -46,11 +48,8 @@ test("setup subscribes to menu clicks and writes a two-level Feishu command menu
     assert.ok(children.length > 0 && children.length <= 5);
   }
   assert.deepEqual(
-    commands.map((item) => item.event_key).sort(),
-    commandMenu({ choices: "buttons" })
-      .map((item) => item.command)
-      .filter((name) => name !== "start")
-      .sort(),
+    commands.map((item) => item.event_key),
+    commandMenu({ choices: "buttons" }).map((item) => item.command),
   );
   for (const item of commands) assert.equal(item.menu_content_type, 2);
 
@@ -76,15 +75,23 @@ test("menu, card and text share one owner DM, even when a menu click arrives fir
     permissionLabel: () => "default",
     capabilitiesFor: () => capabilities,
   });
-  const accepted: IncomingMessage[] = [];
+  const accepted: { channel: ChannelIdentity; eventId: string; content: Action }[] = [];
   const connection = createFeishuConnection(config, {
     state,
     capabilities,
     logger: pino({ level: "silent" }),
     reportStatus() {},
     async handleMessage(message) {
-      return state.accept(message, () => {
-        accepted.push(message);
+      return state.accept(message, (row, content) => {
+        accepted.push({ ...message, content });
+        if (content.type === "command" && content.name === "list") {
+          const list = state.openList(row.id, "session");
+          assert.ok(list);
+          state.fillSessions(row.id, list.id, 0, {
+            sessions: [{ id: "session", label: "My session" }],
+            nextCursor: null,
+          });
+        }
         return undefined;
       });
     },
@@ -116,19 +123,27 @@ test("menu, card and text share one owner DM, even when a menu click arrives fir
   await click("");
   await click("first");
   await click("first");
-  await click("second");
+  await click("second", "list");
   assert.deepEqual(
     accepted.map((m) => m.eventId),
     ["menu:first", "menu:second"],
   );
   assert.deepEqual(accepted[0]?.content, { type: "command", name: "new", args: "" });
 
+  const source = accepted[0]?.channel;
+  assert.ok(source);
+  const prompt = state.claimReply(source, "priority");
+  assert.ok(prompt);
+  const button = replyButtons(prompt)[0]?.[0];
+  assert.ok(button);
+  state.removeReply(prompt.id, "om_card");
   const card = {
     operator: { openId: config.ownerOpenId },
     messageId: "om_card",
-    action: { tag: "button", value: { revision: "rev", data: "s:session" } },
+    action: { tag: "button", value: { revision: "rev", data: button.data } },
   };
   await handlers.cardAction({ ...card, chatId: "oc_group" });
+  await handlers.cardAction({ ...card, chatId: "oc_owner" });
   await handlers.cardAction({ ...card, chatId: "oc_owner" });
   await handlers.message({
     chatId: "oc_owner",
@@ -144,6 +159,7 @@ test("menu, card and text share one owner DM, even when a menu click arrives fir
     createTime: Date.now(),
   });
   assert.equal(mode.mock.callCount(), 2);
+  assert.deepEqual(accepted[2]?.content, { type: "session", id: "session" });
   assert.deepEqual(
     accepted.map((m) => m.content.type),
     ["command", "command", "session", "command"],

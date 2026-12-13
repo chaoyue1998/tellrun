@@ -23,6 +23,7 @@ export interface ImPluginStatus {
 }
 
 export type MessageId = number | string;
+export const localMessageIdPrefix = "local:";
 
 export interface Attachment {
   id: string;
@@ -50,9 +51,7 @@ export interface IncomingMessage {
   replyContext?: string;
   content:
     | { type: "command"; name: string; args: string }
-    | { type: "session"; id: string }
-    | { type: "sessionPage" | "cwdPage"; id: string; page: number; messageId: MessageId }
-    | { type: "cwd"; id: string; optionIndex: number; messageId: MessageId }
+    | { type: "menu"; id: string; answer: string; messageId: MessageId }
     | {
         type: "text";
         text: string;
@@ -61,12 +60,6 @@ export interface IncomingMessage {
         transcribed?: boolean;
       }
     | { type: "attachments"; text: string; attachments: Attachment[] }
-    | {
-        type: "permissions" | "model" | "agent";
-        id: string;
-        optionIndex: number;
-        messageId: MessageId;
-      }
     | {
         type: "interaction";
         id: string;

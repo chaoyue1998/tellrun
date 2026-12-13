@@ -1,104 +1,122 @@
-import { type MenuOptions, numberedMenu } from "./choices.js";
+import {
+  type Action,
+  type Channel,
+  type Menu,
+  type MenuKind,
+  menuFields,
+  menuPage,
+  numberedMenu,
+  openMenus,
+} from "./choices.js";
+import { numberedCommands } from "./commands.js";
 import type { State } from "./schema.js";
 import type {
   AgentModel,
   AgentOption,
   AgentSessionPage,
   ImCapabilities,
-  IncomingMessage,
   MessageId,
 } from "./types.js";
-import { listPageSize } from "./types.js";
+
+export interface ListQuery {
+  channelId: number;
+  kind: "session" | "cwd";
+  agent: string;
+  id: string;
+  cwd: string;
+  page: number;
+  cursor: string | null;
+}
+
+function newMenu(options: AgentOption[] = []) {
+  return { id: crypto.randomUUID(), options, messages: [], expiresAt: Date.now() + 600_000 };
+}
+
+function markCurrent(options: readonly AgentOption[], selected: string | null) {
+  return options.map(({ id, label }) => ({ id, label: id === selected ? `✓ ${label}` : label }));
+}
 
 export function createMenus(context: {
   read: () => Pick<State, "channels" | "outbox">;
   capabilitiesFor: (platform: string) => ImCapabilities;
   update: <T>(action: () => T) => T;
-  switchAgent: (
-    channelId: number,
-    agentId: string,
-    label: string,
-    keepMessageId?: MessageId,
-  ) => void;
   enqueueReply: (
     channelId: number,
     text: string,
-    delivery?: Pick<
-      State["outbox"][number],
-      | "messageId"
-      | "permissionMenuId"
-      | "modelMenuId"
-      | "agentMenuId"
-      | "sessionMenuId"
-      | "cwdMenuId"
-    >,
+    delivery?: Pick<State["outbox"][number], "messageId" | "menuId">,
   ) => void;
 }) {
-  function menuText(platform: string, heading: string, menu: MenuOptions, allowDirect = true) {
-    return context.capabilitiesFor(platform).choices === "numbered"
-      ? `${heading}\n\n${numberedMenu(menu, allowDirect)}`
-      : heading;
+  function updateChannel<T>(channelId: number, action: (channel: Channel) => T) {
+    return context.update(() => {
+      const channel = context.read().channels.find((item) => item.id === channelId);
+      if (channel) return action(channel);
+    });
   }
 
-  function closeMenu(
-    channelId: number,
-    key: "permissionMenu" | "modelMenu" | "agentMenu" | "sessionMenu" | "cwdMenu",
-    keepMessageId?: MessageId,
-  ) {
+  function closeMenu(channel: Channel, kind: MenuKind, keepMessageId?: MessageId) {
+    const key = menuFields[kind];
+    const menu = channel[key];
+    if (!menu) return;
     const state = context.read();
-    const channel = state.channels.find((item) => item.id === channelId);
-    const menu = channel?.[key];
-    if (!channel || !menu) return;
-    context.read().outbox = context
-      .read()
-      .outbox.filter(
-        (reply) =>
-          reply.permissionMenuId !== menu.id &&
-          reply.modelMenuId !== menu.id &&
-          reply.agentMenuId !== menu.id &&
-          reply.sessionMenuId !== menu.id &&
-          reply.cwdMenuId !== menu.id,
-      );
-    if (context.capabilitiesFor(channel.platform).editMessages)
-      for (const message of menu.messages)
-        if (message.messageId !== keepMessageId)
-          context.enqueueReply(channelId, message.text, { messageId: message.messageId });
+    state.outbox = state.outbox.filter((reply) => reply.menuId !== menu.id);
+    const message = menu.messages[0];
+    if (
+      message &&
+      message.messageId !== keepMessageId &&
+      context.capabilitiesFor(channel.platform).editMessages
+    )
+      context.enqueueReply(channel.id, message.text, { messageId: message.messageId });
     channel[key] = null;
   }
 
-  function replyListPage(channelId: number, kind: "session" | "cwd") {
-    const channel = context.read().channels.find((item) => item.id === channelId);
-    const menu = kind === "session" ? channel?.sessionMenu : channel?.cwdMenu;
-    if (!channel || !menu) return;
+  function closeMenus(channel: Channel, keepMessageId?: MessageId) {
+    for (const { kind } of openMenus(channel)) closeMenu(channel, kind, keepMessageId);
+  }
+
+  function showMenu(channel: Channel, menu: Menu, heading: string, previous?: MessageId) {
+    const capabilities = context.capabilitiesFor(channel.platform);
+    const text =
+      capabilities.choices === "numbered"
+        ? `${heading}\n\n${numberedMenu(menu, menu !== channel.permissionMenu)}`
+        : heading;
+    const messageId = capabilities.editMessages ? previous : undefined;
+    menu.messages = messageId === undefined ? [] : [{ messageId, text }];
+    context.enqueueReply(channel.id, text, { menuId: menu.id, messageId });
+  }
+
+  function showPage(
+    channel: Channel,
+    menu: NonNullable<Channel["cwdMenu"] | Channel["sessionMenu"]>,
+  ) {
+    const { page, pages } = menuPage(menu);
     const heading =
-      kind === "cwd"
-        ? `Directory: ${channel.cwd}\nDirectories · Page ${menu.page + 1}/${Math.ceil(menu.options.length / listPageSize)}\nChoose a directory to switch and start a new session.\nUse /cwd /absolute/path to enter another directory.`
-        : `Sessions · Page ${menu.page + 1}\n${menu.options.length ? "Choose a session to switch." : "No sessions on this page. Go back or refresh with /list."}`;
-    const text = menuText(channel.platform, heading, menu);
-    if (!context.capabilitiesFor(channel.platform).editMessages) menu.messages = [];
-    const message = menu.messages[0];
-    if (message) message.text = text;
-    context.enqueueReply(channelId, text, {
-      ...(kind === "cwd" ? { cwdMenuId: menu.id } : { sessionMenuId: menu.id }),
-      ...(message ? { messageId: message.messageId } : {}),
-    });
+      "cursors" in menu
+        ? `Sessions · Page ${page + 1}\n${menu.options.length ? "Choose a session to switch." : "No sessions on this page. Go back or refresh with /list."}`
+        : `Directory: ${channel.cwd}\nDirectories · Page ${page + 1}/${pages}\nChoose a directory to switch and start a new session.\nUse /cwd /absolute/path to enter another directory.`;
+    // A page can contain different sessions when revisited, even in the same message.
+    const previous = menu.messages[0]?.messageId;
+    if (previous !== undefined) menu.id = crypto.randomUUID();
+    showMenu(channel, menu, heading, previous);
   }
 
   return {
     closeMenu,
+    closeMenus,
+    dismissMenus(channelId: number) {
+      updateChannel(channelId, (channel) => closeMenus(channel));
+    },
+    openCommands(channelId: number) {
+      updateChannel(channelId, (channel) => {
+        closeMenus(channel);
+        const { options, text } = numberedCommands();
+        channel.commandMenu = newMenu(options);
+        context.enqueueReply(channelId, text, { menuId: channel.commandMenu.id });
+      });
+    },
     openList(channelId: number, kind: "session" | "cwd") {
-      return context.update(() => {
-        const channel = context.read().channels.find((item) => item.id === channelId);
-        if (!channel) return;
-        closeMenu(channelId, kind === "cwd" ? "cwdMenu" : "sessionMenu");
-        const menu = {
-          id: crypto.randomUUID(),
-          expiresAt: Date.now() + 600_000,
-          options: [],
-          messages: [],
-          page: 0,
-          loading: true,
-        };
+      return updateChannel(channelId, (channel): ListQuery => {
+        closeMenu(channel, kind);
+        const menu = { ...newMenu(), page: 0, loading: true };
         if (kind === "cwd") channel.cwdMenu = menu;
         else channel.sessionMenu = { ...menu, cursors: [null] };
         return {
@@ -112,52 +130,19 @@ export function createMenus(context: {
         };
       });
     },
-    turnListPage(
-      channelId: number,
-      content: Extract<IncomingMessage["content"], { type: "sessionPage" | "cwdPage" }>,
-    ) {
-      const channel = context.read().channels.find((item) => item.id === channelId);
-      const kind = content.type === "cwdPage" ? "cwd" : "session";
-      const menu = kind === "cwd" ? channel?.cwdMenu : channel?.sessionMenu;
-      if (
-        !menu ||
-        menu.id !== content.id ||
-        menu.expiresAt <= Date.now() ||
-        !menu.messages.some((message) => message.messageId === content.messageId)
-      )
-        return `List expired. Open /${kind === "cwd" ? "cwd" : "list"} again.`;
-      if (menu.loading) return "Loading list. Please wait.";
-      const cursor =
-        kind === "cwd"
-          ? content.page >= 0 && content.page * listPageSize < menu.options.length
-            ? null
-            : undefined
-          : channel?.sessionMenu?.cursors[content.page];
-      if (
-        !Number.isInteger(content.page) ||
-        Math.abs(content.page - menu.page) !== 1 ||
-        cursor === undefined
-      )
-        return `Invalid page. Open /${kind === "cwd" ? "cwd" : "list"} again.`;
-      return context.update(() => {
-        const current = context.read().channels.find((item) => item.id === channelId);
-        if (kind === "cwd") {
-          if (!current?.cwdMenu) return;
-          current.cwdMenu.page = content.page;
-          replyListPage(channelId, kind);
-          return "Directory page updated.";
+    turnListPage(channelId: number, { kind, id, page }: Extract<Action, { type: "page" }>) {
+      return updateChannel(channelId, (channel): ListQuery | string | undefined => {
+        const menu = channel[menuFields[kind]];
+        if (menu?.id !== id || menu.loading) return "List expired. Open it again.";
+        if (!("cursors" in menu)) {
+          menu.page = page;
+          showPage(channel, menu);
+          return;
         }
-        if (!current?.sessionMenu) return;
-        current.sessionMenu.loading = true;
-        return {
-          channelId,
-          kind: "session" as const,
-          agent: current.agent,
-          cwd: current.cwd,
-          id: menu.id,
-          page: content.page,
-          cursor,
-        };
+        const cursor = menu.cursors[page];
+        if (cursor === undefined) return "Invalid page. Open /list again.";
+        menu.loading = true;
+        return { channelId, kind, agent: channel.agent, cwd: channel.cwd, id, page, cursor };
       });
     },
     fillSessions(
@@ -167,31 +152,25 @@ export function createMenus(context: {
       result: AgentSessionPage | undefined,
       error?: string,
     ) {
-      const menu = context.read().channels.find((item) => item.id === channelId)?.sessionMenu;
-      if (menu?.id !== id || !menu.loading || menu.expiresAt <= Date.now()) return;
-      context.update(() => {
-        const channel = context.read().channels.find((item) => item.id === channelId);
-        const current = channel?.sessionMenu;
-        if (!current) return;
-        current.loading = false;
+      updateChannel(channelId, (channel) => {
+        const menu = channel.sessionMenu;
+        if (menu?.id !== id || !menu.loading || menu.expiresAt <= Date.now()) return;
+        menu.loading = false;
         if (!result) {
-          if (!current.messages.length) closeMenu(channelId, "sessionMenu");
+          if (!menu.messages.length) closeMenu(channel, "session");
           context.enqueueReply(channelId, error ?? "Cannot load sessions. Try /list again.");
           return;
         }
         if (page === 0 && !result.sessions.length) {
-          closeMenu(channelId, "sessionMenu");
+          closeMenu(channel, "session");
           context.enqueueReply(channelId, "No sessions yet. Create one with /new [name].");
           return;
         }
-        current.page = page;
-        current.options = result.sessions.map((session) => ({
-          ...session,
-          label: `${session.id === channel.sessionId ? "✓ " : ""}${session.label}`,
-        }));
-        current.cursors = current.cursors.slice(0, page + 1);
-        if (result.nextCursor) current.cursors.push(result.nextCursor);
-        replyListPage(channelId, "session");
+        menu.page = page;
+        menu.options = markCurrent(result.sessions, channel.sessionId);
+        menu.cursors.length = page + 1;
+        if (result.nextCursor) menu.cursors.push(result.nextCursor);
+        showPage(channel, menu);
       });
     },
     fillDirectories(
@@ -200,25 +179,23 @@ export function createMenus(context: {
       directories: string[] | undefined,
       error?: string,
     ) {
-      const menu = context.read().channels.find((item) => item.id === channelId)?.cwdMenu;
-      if (menu?.id !== id || !menu.loading || menu.expiresAt <= Date.now()) return;
-      context.update(() => {
-        const channel = context.read().channels.find((item) => item.id === channelId);
-        if (!channel?.cwdMenu) return;
+      updateChannel(channelId, (channel) => {
+        const menu = channel.cwdMenu;
+        if (menu?.id !== id || !menu.loading || menu.expiresAt <= Date.now()) return;
         if (!directories) {
-          closeMenu(channelId, "cwdMenu");
+          closeMenu(channel, "cwd");
           context.enqueueReply(
             channelId,
             `Directory: ${channel.cwd}\n${error ?? "Cannot load directories. Try /cwd again."}\nUse /cwd /absolute/path to change directory.`,
           );
           return;
         }
-        channel.cwdMenu.loading = false;
-        channel.cwdMenu.options = [...new Set([channel.cwd, ...directories])].map((cwd) => ({
-          id: cwd,
-          label: `${cwd === channel.cwd ? "✓ " : ""}${cwd}`,
+        menu.loading = false;
+        menu.options = [...new Set([channel.cwd, ...directories])].map((id) => ({
+          id,
+          label: id === channel.cwd ? `✓ ${id}` : id,
         }));
-        replyListPage(channelId, "cwd");
+        showPage(channel, menu);
       });
     },
     openMenu(
@@ -226,65 +203,42 @@ export function createMenus(context: {
       kind: "permissions" | "model" | "agent",
       options: readonly AgentOption[] = [],
     ) {
-      return context.update(() => {
-        const channel = context.read().channels.find((item) => item.id === channelId);
-        if (!channel) return;
-        const key =
-          kind === "permissions" ? "permissionMenu" : kind === "agent" ? "agentMenu" : "modelMenu";
-        closeMenu(channelId, key);
-        const menuOptions =
-          kind === "agent"
-            ? options.map(({ id, label }) => ({
-                id,
-                label: `${id === channel.agent ? "✓ " : ""}${label}`,
-              }))
-            : options.map(({ id, label }) => ({ id, label }));
-        const menu = {
-          id: crypto.randomUUID(),
-          expiresAt: Date.now() + 600_000,
-          options: menuOptions,
-          messages: [],
-        };
+      return updateChannel(channelId, (channel) => {
+        closeMenu(channel, kind);
         if (kind === "model") {
-          channel.modelMenu = { ...menu, stage: "loading", options: [] };
+          channel.modelMenu = { ...newMenu(), stage: "loading", options: [] };
           return {
             channelId,
             agent: channel.agent,
             cwd: channel.cwd,
-            id: menu.id,
+            id: channel.modelMenu.id,
             model: channel.model,
             reasoningEffort: channel.reasoningEffort,
           };
         }
         if (kind === "agent") {
-          channel.agentMenu = menu;
-          const currentLabel =
-            options.find((option) => option.id === channel.agent)?.label ?? channel.agent;
-          context.enqueueReply(
-            channelId,
-            menuText(
-              channel.platform,
-              `Agent\nCurrent: ${currentLabel}\nActive tasks continue in the background.`,
-              menu,
-            ),
-            { agentMenuId: menu.id },
+          const label = options.find((item) => item.id === channel.agent)?.label ?? channel.agent;
+          channel.agentMenu = newMenu(markCurrent(options, channel.agent));
+          showMenu(
+            channel,
+            channel.agentMenu,
+            `Agent\nCurrent: ${label}\nActive tasks continue in the background.`,
           );
           return;
         }
-        channel.permissionMenu = menu;
-        const currentPermission =
-          options.find((mode) => mode.id === channel.permissionMode)?.label ??
+        if (!options.length) {
+          context.enqueueReply(channelId, "No permission modes available. Check agent settings.");
+          return;
+        }
+        const current =
+          options.find((item) => item.id === channel.permissionMode)?.label ??
           channel.permissionMode ??
           (channel.sessionId ? "Session default" : (options[0]?.label ?? "Not set"));
-        context.enqueueReply(
-          channelId,
-          menuText(
-            channel.platform,
-            `Permissions\nCurrent selection: ${currentPermission}\nApplies to future tasks. Modes are subject to local configuration.`,
-            menu,
-            false,
-          ),
-          { permissionMenuId: menu.id },
+        channel.permissionMenu = newMenu(options.map(({ id, label }) => ({ id, label })));
+        showMenu(
+          channel,
+          channel.permissionMenu,
+          `Permissions\nCurrent selection: ${current}\nApplies to future tasks. Modes are subject to local configuration.`,
         );
       });
     },
@@ -294,113 +248,71 @@ export function createMenus(context: {
       models: readonly AgentModel[] | undefined,
       current: (AgentOption & { reasoningEffort: string | null }) | undefined,
     ) {
-      const menu = context.read().channels.find((channel) => channel.id === channelId)?.modelMenu;
-      if (menu?.id !== id || menu.stage !== "loading" || menu.expiresAt <= Date.now()) return;
-      context.update(() => {
-        const channel = context.read().channels.find((channel) => channel.id === channelId);
-        if (!channel?.modelMenu) return;
-        closeMenu(channelId, "modelMenu");
-        const text = current
-          ? `Current: ${current.label}${current.reasoningEffort ? ` · ${current.reasoningEffort}` : ""}`
-          : channel.model
-            ? `Current: ${models?.find((model) => model.id === channel.model)?.label ?? channel.model}${channel.reasoningEffort ? ` · ${channel.reasoningEffort}` : ""}`
-            : "Current: Unavailable (try /model again)";
+      updateChannel(channelId, (channel) => {
+        const menu = channel.modelMenu;
+        if (menu?.id !== id || menu.stage !== "loading" || menu.expiresAt <= Date.now()) return;
+        const label =
+          current?.label ??
+          models?.find((item) => item.id === channel.model)?.label ??
+          channel.model;
+        const effort = current ? current.reasoningEffort : channel.reasoningEffort;
+        const text = label
+          ? `Current: ${label}${effort ? ` · ${effort}` : ""}`
+          : "Current: Unavailable (try /model again)";
         if (!models?.length) {
-          context.enqueueReply(
-            channelId,
-            `${text}\n${
-              models
-                ? "No models available. Check agent settings."
-                : "Could not load models. Try /model again."
-            }`,
+          closeMenu(channel, "model");
+          const reason = models
+            ? "No models available. Check agent settings."
+            : "Could not load models. Try /model again.";
+          context.enqueueReply(channelId, `${text}\n${reason}`);
+          return;
+        }
+        channel.modelMenu = { ...menu, stage: "model", options: [...models] };
+        showMenu(channel, channel.modelMenu, text);
+      });
+    },
+    chooseOption(channelId: number, choice: Extract<Action, { type: "permissions" | "model" }>) {
+      const { type, id, messageId, option } = choice;
+      return updateChannel(channelId, (channel) => {
+        const menu = channel[menuFields[type]];
+        if (menu?.id !== id) return `Menu expired. Open /${type} again.`;
+        closeMenu(channel, type, messageId);
+        if (type === "permissions") {
+          channel.permissionMode = option.id;
+          context.enqueueReply(channelId, `Selected: ${option.label}. Applies to the next task.`, {
+            messageId,
+          });
+          return;
+        }
+        if ("reasoningEfforts" in option && option.reasoningEfforts.length) {
+          const defaultEffort = channel.agent === "codex" ? option.defaultReasoningEffort : null;
+          channel.modelMenu = {
+            stage: "reasoning",
+            id: crypto.randomUUID(),
+            expiresAt: menu.expiresAt,
+            model: { id: option.id, label: option.label },
+            options: option.reasoningEfforts.map(({ id }) => ({
+              id,
+              label: id === defaultEffort ? `${id} (default)` : id,
+            })),
+            messages: [],
+          };
+          showMenu(
+            channel,
+            channel.modelMenu,
+            `Model: ${option.label}\nChoose reasoning`,
+            messageId,
           );
           return;
         }
-        channel.modelMenu = { ...menu, stage: "model", options: [...models], messages: [] };
-        context.enqueueReply(channelId, menuText(channel.platform, text, channel.modelMenu), {
-          modelMenuId: id,
-        });
-      });
-    },
-    chooseOption(
-      channelId: number,
-      content: Extract<IncomingMessage["content"], { type: "permissions" | "model" | "agent" }>,
-    ) {
-      const channel = context.read().channels.find((item) => item.id === channelId);
-      const key =
-        content.type === "permissions"
-          ? "permissionMenu"
-          : content.type === "agent"
-            ? "agentMenu"
-            : "modelMenu";
-      const menu = channel?.[key];
-      if (
-        !menu ||
-        menu.id !== content.id ||
-        menu.expiresAt <= Date.now() ||
-        !menu.messages.some((message) => message.messageId === content.messageId)
-      )
-        return `Menu expired. Open /${content.type} again.`;
-      const option = menu.options[content.optionIndex];
-      if (!option)
-        return content.type === "permissions"
-          ? "Invalid permission option."
-          : content.type === "agent"
-            ? "Invalid agent option."
-            : "Invalid model option.";
-      return context.update(() => {
-        const current = context.read().channels.find((item) => item.id === channelId);
-        if (!current) return;
-        if (content.type === "agent") {
-          const cleanLabel = option.label.replace(/^✓\s+/u, "");
-          context.switchAgent(channelId, option.id, cleanLabel, content.messageId);
-          return "Agent switched.";
-        }
-        if (content.type === "permissions") current.permissionMode = option.id;
-        else {
-          const model =
-            current.modelMenu?.stage === "model"
-              ? current.modelMenu.options[content.optionIndex]
-              : undefined;
-          if (model?.reasoningEfforts.length) {
-            closeMenu(channelId, key, content.messageId);
-            const text = `Model: ${model.label}\nChoose reasoning`;
-            const defaultEffort = current.agent === "codex" ? model.defaultReasoningEffort : null;
-            current.modelMenu = {
-              stage: "reasoning",
-              id: crypto.randomUUID(),
-              expiresAt: menu.expiresAt,
-              model: { id: model.id, label: model.label },
-              options: model.reasoningEfforts.map((effort) => ({
-                id: effort.id,
-                label: `${effort.id}${effort.id === defaultEffort ? " (default)" : ""}`,
-              })),
-              messages: context.capabilitiesFor(current.platform).editMessages
-                ? [{ messageId: content.messageId, text }]
-                : [],
-            };
-            context.enqueueReply(channelId, menuText(current.platform, text, current.modelMenu), {
-              messageId: content.messageId,
-              modelMenuId: current.modelMenu.id,
-            });
-            return "Choose reasoning effort.";
-          }
-          const chosenLabel =
-            current.modelMenu?.stage === "reasoning" ? current.modelMenu.model.label : option.label;
-          current.model =
-            current.modelMenu?.stage === "reasoning" ? current.modelMenu.model.id : option.id;
-          current.reasoningEffort = current.modelMenu?.stage === "reasoning" ? option.id : null;
-          context.enqueueReply(
-            channelId,
-            `✓ ${chosenLabel}${current.reasoningEffort ? ` · ${current.reasoningEffort}` : ""}`,
-            { messageId: content.messageId },
-          );
-          closeMenu(channelId, key, content.messageId);
-          return "Model saved.";
-        }
-        closeMenu(channelId, key);
-        context.enqueueReply(channelId, `Selected: ${option.label}. Applies to the next task.`);
-        return "Permission mode saved.";
+        const model = "stage" in menu && menu.stage === "reasoning" ? menu.model : undefined;
+        channel.model = model?.id ?? option.id;
+        channel.reasoningEffort = model ? option.id : null;
+        context.enqueueReply(
+          channelId,
+          `✓ ${model?.label ?? option.label}${model ? ` · ${option.id}` : ""}`,
+          { messageId },
+        );
       });
     },
   };

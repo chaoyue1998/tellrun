@@ -2,7 +2,7 @@ import { setTimeout } from "node:timers/promises";
 import type { Logger } from "pino";
 import type { CoreState } from "../core/state.js";
 import type { MessageId } from "../core/types.js";
-import { deliveryReceipt, replyButtons } from "./buttons.js";
+import { replyButtons } from "./buttons.js";
 import type { ImConnection, ImSource } from "./plugin.js";
 
 export type DeliveryState = Pick<
@@ -80,6 +80,6 @@ export async function deliverReplies(
     }
     if (reply.attachment && !messageId) {
       state.removeReply(reply.id, undefined, "平台没有返回消息 ID。", true);
-    } else state.removeReply(reply.id, deliveryReceipt(reply, messageId));
+    } else state.removeReply(reply.id, messageId);
   }
 }

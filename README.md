@@ -48,14 +48,17 @@ tellrun setup
 
 Select **WeChat (ClawBot)** in `tellrun setup`. Scan the QR code in the terminal with your own WeChat account and confirm on your phone. If WeChat displays a verification code, enter it in the terminal. Once the service starts, send `/help` to ClawBot. Tellrun connects directly to Tencent iLink and accepts private messages only from the scanning account. If the login expires, run setup again, scan a new code and restart the service. You can keep saved credentials during a temporary outage.
 
-- **Menus**. Send a number such as `2` when only one ordinary menu is open and no requests are pending. With no menu or request open, numbers are ordinary messages.
-- **Approvals and questions**. Quote the prompt and reply with an option number, or send `/pick a1b2c3d4 2` using the code in that prompt. For free-form questions, replace the number with your answer. Use the same explicit selection for `/permissions` or when several menus are open. If WeChat omits the quote details, use `/pick`.
-- **Paging**. Quote the current page and reply with `next` or `prev`, or send `/pick a1b2c3d4-1 next`. Each page and question has its own code.
+- **Command menu**. Send `/`, `/menu` or `/start` to see the Chinese menu in chat. Reply `2` to browse sessions, `10` to choose a model, or `0` to exit. The menu expires after 10 minutes. Reopening it closes old menus and preserves pending approvals and questions.
+- **Selections**. Send a number when only one ordinary menu is open and no requests are pending. For `/permissions`, multiple menus or pending requests, quote the menu and reply with the option number. With no menu or request open, numbers are ordinary messages.
+- **Approvals and questions**. Quote the relevant prompt and reply with an option number or, for an open question, your answer.
+- **Paging**. Quote the current page and reply with `next` or `prev`.
 - **Voice tasks**. Tellrun uses transcripts provided by WeChat as task instructions. Type commands, menu choices and approvals. If no transcript is available, Tellrun asks you to resend the message as text.
 - **Progress and results**. When available, the typing indicator stays active while an agent works and stops when all tasks are waiting for input. Long replies are numbered, preserving indentation and diff markers inside code blocks.
 - **Images and files**. Send or receive attachments up to 20 MB each. WeChat delivers attachments as separate messages.
 
 ## Chat commands
+
+Telegram's native command list, Feishu's two-level bot menu and WeChat's numbered menu share the same command list.
 
 | Command                  | Purpose                                                                   |
 | ------------------------ | ------------------------------------------------------------------------- |
@@ -69,7 +72,7 @@ Select **WeChat (ClawBot)** in `tellrun setup`. Scan the QR code in the terminal
 | `/interrupt`             | Interrupt the task in the selected session.                               |
 | `/cron`                  | List this chat’s schedules and their IDs.                                 |
 | `/restart`, `/update`    | Restart with the current configuration, or check for and install updates. |
-| `/help`, `/start`        | Show chat commands.                                                       |
+| `/help`, `/start`        | Show chat commands. In WeChat, `/start` opens the numbered menu.           |
 
 ### Session management
 
