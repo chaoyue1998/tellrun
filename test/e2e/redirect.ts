@@ -3,6 +3,14 @@ import http from "node:http";
 import https from "node:https";
 import { syncBuiltinESMExports } from "node:module";
 
+// Move the CLI's clock across cron boundaries without speeding up network or polling timers.
+if (process.env.TELLRUN_TEST_NOW) {
+  const { mock } = await import("node:test");
+  mock.timers.enable({ apis: ["Date"], now: Number(process.env.TELLRUN_TEST_NOW) });
+  process.on("message", (ms: number) => mock.timers.tick(ms));
+  process.channel?.unref();
+}
+
 // Only loaded in the CLI subprocess. Keep both SDKs on the loopback interface.
 const port = Number(process.env.TELLRUN_TEST_PORT);
 const fetchLocal = globalThis.fetch;

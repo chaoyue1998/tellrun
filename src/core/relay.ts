@@ -639,7 +639,7 @@ export function createRelayService(options: {
     },
     async schedule() {
       while (!stopping) {
-        if (!updating) options.state.tickCrons([...sources.keys()], runningTasks.size > 0);
+        if (!updating) options.state.tickCrons([...sources.keys()]);
         await setTimeout(1_000);
       }
     },

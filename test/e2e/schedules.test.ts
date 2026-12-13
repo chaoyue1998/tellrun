@@ -24,6 +24,70 @@ test("a schedule is private to its chat and can be paused, resumed and removed",
     if (reply.platform === "weixin") assert.doesNotMatch(reply.text, /check reports/);
 });
 
+test("schedules run alongside other tasks and disabling one clears only its waiting runs", async (t) => {
+  const { im, service } = await sandbox(t).start({
+    timeZone: "UTC",
+    now: Date.UTC(2026, 0, 1, 9),
+  });
+  const question = await im.wx("帮我选配色", /选哪种颜色/);
+  const created = await im.wx("/cron add * * * * * 运行检查", /created.*enabled/i);
+  const id = created.text.match(/#(\d+)/)?.[1];
+  assert.ok(id);
+  await im.wx("/cron add * * * * * 每分钟汇总", /created.*enabled/i);
+
+  for (let minute = 1; minute <= 3; minute++) {
+    const from = im.replies.length;
+    service.advanceTime(60_000);
+    await im.expectReply("weixin", /Codex reply for 每分钟汇总/, from);
+  }
+  const first = await im.expectReply("weixin", /Approval[\s\S]*npm run check/);
+  await im.wx("/cron", /Active task: #\d+ · Pending/);
+  const from = im.replies.length;
+  await im.choose(first, /Allow once/, /检查已通过/);
+  const second = await im.expectReply("weixin", /Approval[\s\S]*npm run check/, from);
+  await im.wx("/cron", /Active task: #\d+ · Pending: 1/);
+  await im.wx(`/cron disable ${id}`, /disabled[\s\S]*active task will continue/i);
+  await im.choose(second, /Decline/, /检查未执行/);
+  const afterDisable = im.replies.length;
+  service.advanceTime(60_000);
+  await im.expectReply("weixin", /Codex reply for 每分钟汇总/, afterDisable);
+  await im.choose(question, /绿色/, /已选配色：绿色/);
+  await service.stop();
+
+  const checks = im.replies.filter((r) => /queued task[\s\S]*Task: 运行检查/.test(r.text));
+  assert.equal(checks.length, 2);
+  assert.match(checks[0]?.text ?? "", /Scheduled: .*09:01/);
+  assert.match(checks[1]?.text ?? "", /Scheduled: .*09:02/);
+});
+
+test("each trigger runs in order after the previous run finishes, without blocking another chat", async (t) => {
+  const { im, service } = await sandbox(t).start({
+    timeZone: "UTC",
+    now: Date.UTC(2026, 0, 1, 9),
+  });
+  await im.wx("/cron add * * * * * 运行检查", /created.*enabled/i);
+  await im.tg("/cron add 3 9 * * * 跨平台汇总", /created.*enabled/i);
+
+  service.advanceTime(60_000);
+  const approval = /Approval[\s\S]*npm run check/;
+  let current = await im.expectReply("weixin", approval);
+  service.advanceTime(120_000);
+  await im.expectReply("telegram", /Codex reply for 跨平台汇总/);
+  await im.wx("/cron", /Active task: #\d+ · Pending: 2[\s\S]*Next: .*09:04/);
+
+  for (const time of ["09:02", "09:03"]) {
+    const from = im.replies.length;
+    await im.choose(current, /Allow once/, /检查已通过/);
+    await im.expectReply("weixin", new RegExp(`Scheduled: .*${time}`), from);
+    current = await im.expectReply("weixin", approval, from);
+  }
+  await im.choose(current, /Decline/, /检查未执行/);
+  const idle = await im.wx("/cron", /Next: .*09:04/);
+  assert.doesNotMatch(idle.text, /Pending|Active task/);
+  await service.stop();
+  assert.equal(im.replies.filter((r) => approval.test(r.text)).length, 3);
+});
+
 test("after a restart only enabled schedules run, with successes and failures sent to their own chat", async (t) => {
   const app = sandbox(t);
   const { im, service } = await app.start({ timeZone: "UTC" });

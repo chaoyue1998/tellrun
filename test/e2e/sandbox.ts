@@ -24,7 +24,7 @@ export function sandbox(t: TestContext) {
     rmSync(home, { recursive: true, force: true });
   });
 
-  function run(port = 0, timeZone?: string) {
+  function run(port = 0, timeZone?: string, now?: number) {
     const child = spawn(process.execPath, ["--import", redirect, cli, "run"], {
       cwd: home,
       env: {
@@ -32,14 +32,16 @@ export function sandbox(t: TestContext) {
         CODEX_HOME: home,
         PATH: dirname(process.execPath),
         TELLRUN_TEST_PORT: String(port),
+        TELLRUN_TEST_NOW: now?.toString(),
         TZ: timeZone,
       },
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: ["ignore", "pipe", "pipe", now === undefined ? "ignore" : "ipc"],
       timeout: 90_000,
       killSignal: "SIGKILL",
     });
     let logs = "";
     for (const stream of [child.stdout, child.stderr]) {
+      assert.ok(stream);
       stream.setEncoding("utf8").on("data", (chunk) => {
         logs += chunk;
       });
@@ -52,6 +54,9 @@ export function sandbox(t: TestContext) {
       if (!verified) t.diagnostic(logs);
     });
     return {
+      advanceTime(ms: number) {
+        child.send(ms);
+      },
       async failure(pattern: RegExp) {
         assert.deepEqual(await closed, [1, null], logs);
         assert.match(logs, pattern);
@@ -82,7 +87,9 @@ export function sandbox(t: TestContext) {
       cleanup.push(codex.close);
       return { im, codex };
     },
-    async start(options: { feishu?: boolean; missingCodex?: boolean; timeZone?: string } = {}) {
+    async start(
+      options: { feishu?: boolean; missingCodex?: boolean; timeZone?: string; now?: number } = {},
+    ) {
       const { im, codex } = await this.fixtures();
       const agy = join(home, "agy.ts");
       writeFileSync(agy, readFileSync(new URL("./agy.ts", import.meta.url)), { mode: 0o700 });
@@ -98,7 +105,7 @@ export function sandbox(t: TestContext) {
           im: { weixin, telegram, feishu },
         }),
       );
-      return { im, service: run(im.port, options.timeZone) };
+      return { im, service: run(im.port, options.timeZone, options.now) };
     },
   };
 }

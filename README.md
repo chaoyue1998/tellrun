@@ -88,13 +88,15 @@ Each agent stores its own sessions. Creating or switching sessions within a dire
 
 ### Scheduled tasks
 
+Each run uses its own session. Different schedules and manual tasks can run at the same time. Runs of the same schedule start one at a time in the order they were triggered. Use `/cron` to see the active task and queue length. Queued runs survive restarts. Tellrun skips triggers missed while offline.
+
 | Command                                                    | Purpose                                                                                                                                                                       |
 | ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `/cron`                                                    | List this chat’s schedules, including ID, enabled status, expression, agent, model, reasoning effort, permissions, time zone, directory, task description, and next run time. |
 | `/cron add <minute> <hour> <day> <month> <weekday> <task>` | Create and enable a five-field cron schedule. The task description can contain spaces.                                                                                        |
-| `/cron del <id>`                                           | Delete the schedule and its pending trigger.                                                                                                                                  |
+| `/cron del <id>`                                           | Delete the schedule and clear its queue. The active run continues.                                                                                                            |
 | `/cron enable <id>`                                        | Enable the schedule starting at the next matching time.                                                                                                                       |
-| `/cron disable <id>`                                       | Disable the schedule and clear its pending trigger.                                                                                                                           |
+| `/cron disable <id>`                                       | Disable the schedule and clear its queue. The active run continues.                                                                                                           |
 
 This example checks the project every weekday at 09:00 in the server’s time zone.
 
@@ -122,7 +124,10 @@ Linux and macOS support background services. On other platforms, use `tellrun ru
 
 ### Upgrade
 
-For a script installation, rerun the one-line installer above or send `/update` in a private chat. For a global npm installation running as a background service, run these commands in the same npm environment you used to install Tellrun.
+**Upgrading from 3.x with saved schedules?** Stop Tellrun and follow the [4.0.0 upgrade instructions](https://github.com/chaoyue1998/tellrun/releases/tag/v4.0.0) to update the schedule format first. Tellrun cannot start with schedules in the old format.
+
+For a script installation, rerun the one-line installer above. For a global npm installation, run `npm install -g tellrun@latest` in the same npm environment, then restart the background service with `tellrun restart`. If the storage format needs no changes, you can also send `/update` in a private chat.
+
 ## Configuration and data
 
 Run `tellrun setup` to create or update your configuration. For Telegram, leave the bot token blank to keep the saved value.

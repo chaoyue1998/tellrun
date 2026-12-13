@@ -4,6 +4,7 @@ import { activeTaskStatuses, type State } from "./schema.js";
 import type { ChannelIdentity } from "./types.js";
 
 type Source = Omit<ChannelIdentity, "chatId">;
+type Schedule = State["crons"][number];
 
 function nextRun(expression: string, timezone: string, after: number) {
   let cron: Cron | undefined;
@@ -44,7 +45,7 @@ export function createCrons(context: {
   enqueueReply: (channelId: number, text: string) => void;
   createTask: (
     channel: State["channels"][number],
-    cron: State["crons"][number],
+    cron: Schedule,
     scheduledAt: number,
   ) => State["tasks"][number];
 }) {
@@ -64,11 +65,17 @@ export function createCrons(context: {
     );
   }
 
-  function advance(cron: State["crons"][number], now: number) {
-    cron.nextRunAt = nextRun(cron.expression, cron.timezone, now);
+  function activeTask(cronId: number) {
+    return context
+      .read()
+      .tasks.find((task) => task.cron?.id === cronId && activeTaskStatuses.has(task.status));
+  }
+
+  function advance(cron: Schedule, after: number) {
+    cron.nextRunAt = nextRun(cron.expression, cron.timezone, after);
     if (cron.nextRunAt !== null) return;
     cron.enabled = false;
-    cron.pendingAt = null;
+    cron.pendingRuns = [];
     context.enqueueReply(
       cron.channelId,
       `Cron #${cron.id} disabled: invalid expression or timezone, or no future run. Delete and recreate the schedule.`,
@@ -98,12 +105,10 @@ export function createCrons(context: {
         return [
           `Scheduled tasks: ${crons.length}`,
           ...crons.map((cron) => {
-            const running = state.tasks.find(
-              (task) => task.cron?.id === cron.id && activeTaskStatuses.has(task.status),
-            );
+            const running = activeTask(cron.id);
             const activity = [
               running ? `Active task: #${running.id}` : "",
-              cron.pendingAt !== null ? "Pending" : "",
+              cron.pendingRuns.length ? `Pending: ${cron.pendingRuns.length}` : "",
             ]
               .filter(Boolean)
               .join(" · ");
@@ -134,7 +139,7 @@ export function createCrons(context: {
             permissionMode: channel.permissionMode,
             enabled: true,
             nextRunAt,
-            pendingAt: null,
+            pendingRuns: [],
           });
           return `Cron #${id} created (enabled).\n${expression}\nAgent: ${context.agentLabel(channel.agent)}\nModel: ${formatModel(channel.model, channel.reasoningEffort)}\nPermissions: ${context.permissionLabel(channel.agent, channel.permissionMode)}\nTimezone: ${timezone}\nDirectory: ${cwd}\nTask: ${prompt}\nNext: ${formatTime(nextRunAt, timezone)}`;
         });
@@ -155,79 +160,56 @@ export function createCrons(context: {
         const state = context.read();
         const current = state.crons.find((item) => item.id === cron.id);
         if (!current) return "Schedule not found.";
-        const active = state.tasks.some(
-          (task) => task.cron?.id === current.id && activeTaskStatuses.has(task.status),
-        );
+        const active = activeTask(current.id);
         if (action[1] === "del") state.crons = state.crons.filter((item) => item.id !== current.id);
         else {
           current.enabled = action[1] === "enable";
           current.nextRunAt = nextRunAt;
-          current.pendingAt = null;
+          current.pendingRuns = [];
         }
         return `Cron #${current.id} ${action[1] === "del" ? "deleted" : current.enabled ? "enabled" : "disabled"}.${action[1] === "enable" ? `\nNext: ${formatTime(nextRunAt, current.timezone)} (${current.timezone})` : active ? "\nThe active task will continue. Use /interrupt to interrupt it." : ""}`;
       });
     },
     recoverCrons(source: Source, now = Date.now()) {
       const channels = channelsFor([source]);
-      const due = context
-        .read()
-        .crons.filter(
-          (cron) =>
-            channels.has(cron.channelId) &&
-            cron.enabled &&
-            (cron.nextRunAt === null || cron.nextRunAt <= now),
-        );
-      if (!due.length) return;
+      const missed = (cron: Schedule) =>
+        cron.enabled &&
+        channels.has(cron.channelId) &&
+        cron.nextRunAt !== null &&
+        cron.nextRunAt <= now;
+      if (!context.read().crons.some(missed)) return;
       context.update(() => {
-        for (const saved of due) {
-          const cron = context.read().crons.find((item) => item.id === saved.id);
-          if (!cron) continue;
-          if (cron.enabled && (cron.nextRunAt === null || cron.nextRunAt <= now))
-            advance(cron, now);
-        }
+        for (const cron of context.read().crons) if (missed(cron)) advance(cron, now);
       });
     },
-    tickCrons(sources: readonly Source[], executing: boolean, now = Date.now()) {
+    tickCrons(sources: readonly Source[], now = Date.now()) {
       const channels = channelsFor(sources);
-      const crons = context
-        .read()
-        .crons.filter((cron) => cron.enabled && channels.has(cron.channelId));
-      const busy =
-        executing ||
-        context
-          .read()
-          .tasks.some(
-            (task) => channels.has(task.channelId) && activeTaskStatuses.has(task.status),
-          );
-      if (
-        !crons.some(
-          (cron) =>
-            (cron.nextRunAt !== null && cron.nextRunAt <= now) ||
-            (cron.pendingAt !== null && !busy),
-        )
-      )
-        return;
+      const needsTick = (cron: Schedule) =>
+        cron.enabled &&
+        channels.has(cron.channelId) &&
+        ((cron.nextRunAt !== null && cron.nextRunAt <= now) ||
+          (cron.pendingRuns.length > 0 && !activeTask(cron.id)));
+      if (!context.read().crons.some(needsTick)) return;
+
       context.update(() => {
         const state = context.read();
         for (const cron of state.crons) {
-          if (!cron.enabled || !channels.has(cron.channelId)) continue;
-          if (cron.nextRunAt === null || cron.nextRunAt > now) continue;
-          cron.pendingAt ??= cron.nextRunAt;
-          advance(cron, now);
+          if (!needsTick(cron)) continue;
+          while (cron.nextRunAt !== null && cron.nextRunAt <= now) {
+            cron.pendingRuns.push(cron.nextRunAt);
+            advance(cron, cron.nextRunAt);
+          }
+          if (activeTask(cron.id)) continue;
+          const channel = state.channels.find((item) => item.id === cron.channelId);
+          if (!channel) continue;
+          const scheduledAt = cron.pendingRuns.shift();
+          if (scheduledAt === undefined) continue;
+          const task = context.createTask(channel, cron, scheduledAt);
+          context.enqueueReply(
+            channel.id,
+            `Cron #${cron.id} queued task #${task.id}.\nScheduled: ${formatTime(scheduledAt, cron.timezone)} (${cron.timezone})\nDirectory: ${cron.cwd}\nTask: ${truncateText(cron.prompt, 100)}`,
+          );
         }
-        if (busy) return;
-        const cron = state.crons
-          .filter((item) => item.enabled && item.pendingAt !== null && channels.has(item.channelId))
-          .sort((a, b) => (a.pendingAt ?? 0) - (b.pendingAt ?? 0) || a.id - b.id)[0];
-        const channel = cron && state.channels.find((item) => item.id === cron.channelId);
-        if (!cron || !channel || cron.pendingAt === null) return;
-        const scheduledAt = cron.pendingAt;
-        cron.pendingAt = null;
-        const task = context.createTask(channel, cron, scheduledAt);
-        context.enqueueReply(
-          channel.id,
-          `Cron #${cron.id} queued task #${task.id}.\nScheduled: ${formatTime(scheduledAt, cron.timezone)} (${cron.timezone})\nDirectory: ${cron.cwd}\nTask: ${truncateText(cron.prompt, 100)}`,
-        );
       });
     },
   };

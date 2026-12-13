@@ -147,7 +147,7 @@ export const stateSchema = z
         permissionMode: z.string().min(1).nullable(),
         enabled: z.boolean(),
         nextRunAt: nonnegativeInteger.nullable(),
-        pendingAt: nonnegativeInteger.nullable(),
+        pendingRuns: z.array(nonnegativeInteger),
       }),
     ),
     tasks: z.array(
@@ -269,7 +269,9 @@ export const stateSchema = z
         (row) =>
           channels.has(row.channelId) &&
           row.id < state.nextCronId &&
-          (row.enabled ? row.nextRunAt !== null : row.nextRunAt === null && row.pendingAt === null),
+          (row.enabled
+            ? row.nextRunAt !== null
+            : row.nextRunAt === null && row.pendingRuns.length === 0),
       ) &&
       state.tasks.every((row) => !row.cron || row.cron.id < state.nextCronId) &&
       state.outbox.every(
