@@ -1146,12 +1146,10 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
               .parse(message.params);
             if (event.threadId !== sessionId || !recordRun(event.turnId)) return;
             let text = readItemText(event.item);
-            if (
-              text &&
-              message.method === "item/completed" &&
-              event.item.type === "agentMessage" &&
-              event.item.phase !== "commentary"
-            ) {
+            const completedMessage =
+              message.method === "item/completed" && event.item.type === "agentMessage";
+            const finalAnswer = completedMessage && event.item.phase !== "commentary";
+            if (text && finalAnswer) {
               const linked = extractSandboxLinks(text);
               if (linked.attachments.length) {
                 linkedFiles.set(event.item.id, linked.attachments);
@@ -1185,11 +1183,11 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
               (message.method === "item/completed" || !messages.has(event.item.id))
             ) {
               messages.set(event.item.id, text);
-              publishPreview();
+              // Deliver the final answer once the session can accept the next task.
+              if (!finalAnswer || event.item.delivery === "async") publishPreview();
             }
             if (
-              message.method === "item/completed" &&
-              event.item.type === "agentMessage" &&
+              completedMessage &&
               event.item.delivery === "async" &&
               event.item.questions?.length &&
               !controller.signal.aborted
