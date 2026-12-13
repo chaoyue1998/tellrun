@@ -44,7 +44,7 @@
     "build": "rm -rf dist && tsc -p tsconfig.build.json && chmod +x dist/cli.js",
     "start": "node --env-file-if-exists=.env dist/cli.js run",
     "prepack": "npm run build",
-    "test": "node --import tsx --test test/*.test.ts",
+    "test": "npm run build && node --import tsx --test test/e2e/*.test.ts",
     "typecheck": "tsc --noEmit",
     "lint": "biome check .",
     "format": "biome check --write .",
@@ -71,6 +71,7 @@
     "@types/qrcode-terminal": "0.12.2",
     "@types/which": "3.0.4",
     "@types/ws": "8.18.2",
+    "protobufjs": "7.6.6",
     "tsx": "4.23.15",
     "typescript": "7.0.2"
   },

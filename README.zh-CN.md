@@ -192,6 +192,10 @@ Linux 和 macOS 支持后台服务，其他平台用 `tellrun run` 前台运行�
 
 ## 本地开发
 
+安装依赖后，运行 `npm run check` 检查代码，运行 `npm test` 构建 CLI 并执行全部黑盒端到端测试。测试在临时主目录中模拟用户操作终端和聊天客户端，通过本地服务模拟微信、Telegram、飞书、Codex 和 Antigravity。无需真实凭据。交互式配置测试在 macOS 上使用 `expect`，在 Linux 上使用 `script`。
+
+新增测试时，以用户文档和可见行为为准。通过终端命令、聊天消息、按钮或菜单触发操作，通过终端输出、聊天回复和附件验证结果。不要导入产品源码或读取内部状态。
+
 开发环境与全局安装共用 `~/.tellrun/`。先停止正在运行的 Tellrun 实例，在仓库目录运行以下命令。向导询问启动方式时，选择 **Save only**。
 
 ```sh
@@ -201,7 +205,7 @@ node dist/cli.js setup
 npm run dev
 ```
 
-用 `npm run check` 和 `npm test` 检查改动。接入新的聊天平台时，实现插件接口并在 `src/im/registry.ts` 注册。[插件接口](src/im/plugin.ts) · [飞书示例](src/im/plugins/feishu/)
+接入新的聊天平台时，实现插件接口并在 `src/im/registry.ts` 注册。[插件接口](src/im/plugin.ts) · [飞书示例](src/im/plugins/feishu/)
 
 ## 许可证
 

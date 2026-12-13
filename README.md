@@ -192,6 +192,10 @@ Publish the app and wait for the changes to take effect. Then run `tellrun setup
 
 ## Local development
 
+After installing dependencies, run `npm run check` for static checks and `npm test` to build the CLI and run all black-box end-to-end tests. The tests simulate terminal and chat interactions in temporary home directories with local stand-ins for WeChat, Telegram, Feishu, Codex, and Antigravity. No credentials are needed. The interactive setup test uses `expect` on macOS and `script` on Linux.
+
+Base new tests on the user documentation and visible behavior. Drive the CLI or chat through commands, messages, buttons, and menus. Verify terminal output, replies, and attachments. Keep product imports and internal state out of the tests.
+
 Development uses the same `~/.tellrun/` as a global install. Stop any running Tellrun instance and run these commands from a checkout. When setup asks how to start the service, choose **Save only**.
 
 ```sh
@@ -201,7 +205,7 @@ node dist/cli.js setup
 npm run dev
 ```
 
-Check changes with `npm run check` and `npm test`. To add a chat platform, implement the plugin interface and register it in `src/im/registry.ts`. [Plugin interface](src/im/plugin.ts) · [Feishu example](src/im/plugins/feishu/)
+To add a chat platform, implement the plugin interface and register it in `src/im/registry.ts`. [Plugin interface](src/im/plugin.ts) · [Feishu example](src/im/plugins/feishu/)
 
 ## License
 
