@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { feishu } from "./feishu.js";
+import { png } from "./media.js";
 import { telegram, weixin } from "./messaging.js";
 import { sandbox } from "./sandbox.js";
 
@@ -67,17 +68,13 @@ test("a user can switch to the available agent after a CLI disappears", async (t
 
 test("a Telegram photo can be returned intact and oversized files get a helpful error", async (t) => {
   const { im, service } = await sandbox(t).start();
-  const png = Buffer.from(
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=",
-    "base64",
-  );
-  await im.photo(png, 21 * 1024 * 1024);
+  await im.telegramMedia(png, undefined, 21 * 1024 * 1024);
   await im.expectReply("telegram", /20 MB/);
-  await im.photo(png);
-  await t.waitFor(() => assert.deepEqual(im.replies.find((r) => r.photo)?.photo, png), {
-    timeout: 8000,
-  });
+  await im.telegramMedia(png);
+  const photo = await im.expectAttachment("telegram");
+  assert.deepEqual(photo.attachment?.bytes, png);
   await service.stop();
+  assert.equal(im.replies.filter((r) => r.attachment).length, 1);
 });
 
 test("WeChat users can exit the numbered command menu and voice input cannot execute a command", async (t) => {
@@ -94,7 +91,7 @@ test("Telegram recovers from a polling conflict and delayed replies do not block
   const { im, service } = await sandbox(t).start();
   await im.conflict();
   await im.tg("/help", /\/agent/);
-  im.limitTelegram();
+  im.limitTelegram(2);
   await im.telegramText("需要重试");
   await im.wx("立即答复", /Codex reply for 立即答复/);
   await im.expectReply("telegram", /Codex reply for 需要重试/);

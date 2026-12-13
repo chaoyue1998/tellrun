@@ -8,7 +8,9 @@ const port = Number(process.env.TELLRUN_TEST_PORT);
 const fetchLocal = globalThis.fetch;
 globalThis.fetch = (input, init) => {
   const url = new URL(input instanceof Request ? input.url : input);
-  assert.equal(url.origin, "https://ilinkai.weixin.qq.com");
+  assert.ok(
+    ["https://ilinkai.weixin.qq.com", "https://novac2c.cdn.weixin.qq.com"].includes(url.origin),
+  );
   return fetchLocal(`http://127.0.0.1:${port}${url.pathname}${url.search}`, init);
 };
 

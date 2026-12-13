@@ -4,12 +4,37 @@ import type { Server } from "node:http";
 import type { TestContext } from "node:test";
 import protobuf from "protobufjs";
 import { WebSocketServer } from "ws";
+import type { Attachment } from "./media.js";
 
 export const feishu = {
   appId: "cli_1111111111111111",
   appSecret: "secret-test",
   ownerOpenId: "ou_owner",
 };
+
+type Element = {
+  text?: { content: string };
+  content?: string;
+  columns?: Element[];
+  elements?: Element[];
+  behaviors?: { type: string; value: object }[];
+};
+
+export function readCard(card: { body?: Element; text?: string }) {
+  const lines: string[] = [];
+  const actions: { text: string; value: object }[] = [];
+  function visit(element: Element) {
+    const text = element.text?.content ?? element.content;
+    const callback = element.behaviors?.find((b) => b.type === "callback");
+    if (text && callback) actions.push({ text, value: callback.value });
+    else if (text) lines.push(text);
+    element.columns?.forEach(visit);
+    element.elements?.forEach(visit);
+  }
+  if (card.body) visit(card.body);
+  else if (card.text) lines.push(card.text);
+  return { text: lines.join("\n"), actions };
+}
 
 // Feishu's long connection carries JSON events inside protobuf frames.
 const frame = protobuf
@@ -24,6 +49,7 @@ const frame = protobuf
 
 export function feishuEvents(t: TestContext, server: Server) {
   const sockets = new WebSocketServer({ server });
+  const resources = new Map<string, Attachment>();
   async function emit(eventType: string, event: object) {
     const socket = await t.waitFor(
       () => {
@@ -61,28 +87,48 @@ export function feishuEvents(t: TestContext, server: Server) {
         .finish(),
     );
   }
+  function message(message_type: string, content: object, from: string, group: boolean) {
+    return emit("im.message.receive_v1", {
+      sender: {
+        sender_id: { open_id: from },
+        sender_type: "user",
+        tenant_key: "tenant",
+      },
+      message: {
+        message_id: `om_${randomUUID()}`,
+        chat_id: group ? "oc_group" : from === feishu.ownerOpenId ? "oc_owner" : "oc_stranger",
+        chat_type: group ? "group" : "p2p",
+        message_type,
+        create_time: String(Date.now()),
+        content: JSON.stringify(content),
+      },
+    });
+  }
   return {
-    menu(event_key: string) {
+    resources,
+    sendMedia(bytes: Buffer, name?: string) {
+      const key = (name ? "file_" : "img_") + randomUUID();
+      resources.set(key, { type: name ? "file" : "image", bytes });
+      return name
+        ? message("file", { file_key: key, file_name: name }, feishu.ownerOpenId, false)
+        : message("image", { image_key: key }, feishu.ownerOpenId, false);
+    },
+    menu(event_key: string, from = feishu.ownerOpenId) {
       return emit("application.bot.menu_v6", {
         event_key,
-        operator: { operator_id: { open_id: feishu.ownerOpenId } },
+        operator: { operator_id: { open_id: from } },
       });
     },
-    send(text: string) {
-      return emit("im.message.receive_v1", {
-        sender: {
-          sender_id: { open_id: feishu.ownerOpenId },
-          sender_type: "user",
-          tenant_key: "tenant",
-        },
-        message: {
-          message_id: `om_${randomUUID()}`,
-          chat_id: "oc_owner",
-          chat_type: "p2p",
-          message_type: "text",
-          create_time: String(Date.now()),
-          content: JSON.stringify({ text }),
-        },
+    send(text: string, { from = feishu.ownerOpenId, group = false } = {}) {
+      return message("text", { text }, from, group);
+    },
+    click(id: number, value: object, from = feishu.ownerOpenId) {
+      return emit("card.action.trigger", {
+        operator: { open_id: from, tenant_key: "tenant" },
+        token: randomUUID(),
+        action: { tag: "button", value },
+        host: "im_message",
+        context: { open_message_id: `om_${id}`, open_chat_id: "oc_owner" },
       });
     },
     close() {
