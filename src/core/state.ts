@@ -49,6 +49,7 @@ function taskHeading(
 export function createState(options: {
   initialState: State | undefined;
   capabilitiesFor: (platform: string) => ImCapabilities;
+  platformLabel: (platform: string) => string;
   save: (state: State) => void;
   cwd: string;
   defaultAgent: string;
@@ -339,6 +340,7 @@ export function createState(options: {
   const crons = createCrons({
     read: () => state,
     update,
+    platformLabel: options.platformLabel,
     agentLabel,
     permissionLabel,
     enqueueReply,

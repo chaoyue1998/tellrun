@@ -70,7 +70,7 @@ Telegram's native command list, Feishu's two-level bot menu and WeChat's numbere
 | `/usage [agent\|all]`    | Show quotas and usage.                                                    |
 | `/last [count]`          | Read recent questions and replies in the selected session.                |
 | `/interrupt`             | Interrupt the task in the selected session.                               |
-| `/cron`                  | List this chat’s schedules and their IDs.                                 |
+| `/cron`                  | List schedules and their IDs across all platforms.                        |
 | `/restart`, `/update`    | Restart with the current configuration, or check for and install updates. |
 | `/help`, `/start`        | Show chat commands. In WeChat, `/start` opens the numbered menu.           |
 
@@ -88,11 +88,13 @@ Each agent stores its own sessions. Creating or switching sessions within a dire
 
 ### Scheduled tasks
 
+In any authorized chat on the same Tellrun instance, use `/cron` to list all schedules and their IDs. You can enable, disable, or delete any schedule by ID. Tellrun confirms the change in the current chat and sends run results to the chat where you created the schedule.
+
 Each run uses its own session. Different schedules and manual tasks can run at the same time. Runs of the same schedule start one at a time in the order they were triggered. Use `/cron` to see the active task and queue length. Queued runs survive restarts. Tellrun skips triggers missed while offline.
 
 | Command                                                    | Purpose                                                                                                                                                                       |
 | ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `/cron`                                                    | List this chat’s schedules, including ID, enabled status, expression, agent, model, reasoning effort, permissions, time zone, directory, task description, and next run time. |
+| `/cron`                                                    | List each schedule’s ID, source platform, enabled status, expression, agent, model, reasoning effort, permissions, time zone, directory, task description, and next run time. |
 | `/cron add <minute> <hour> <day> <month> <weekday> <task>` | Create and enable a five-field cron schedule. The task description can contain spaces.                                                                                        |
 | `/cron del <id>`                                           | Delete the schedule and clear its queue. The active run continues.                                                                                                            |
 | `/cron enable <id>`                                        | Enable the schedule starting at the next matching time.                                                                                                                       |

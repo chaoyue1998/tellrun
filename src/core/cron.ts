@@ -40,6 +40,7 @@ function formatModel(model: string | null, reasoningEffort: string | null) {
 export function createCrons(context: {
   read: () => State;
   update: <T>(action: () => T) => T;
+  platformLabel: (platform: string) => string;
   agentLabel: (agentId: string) => string;
   permissionLabel: (agentId: string, mode: string | null) => string;
   enqueueReply: (channelId: number, text: string) => void;
@@ -100,19 +101,35 @@ export function createCrons(context: {
       ].join("\n");
       const input = args.trim();
       if (!input) {
-        const crons = state.crons.filter((cron) => cron.channelId === channelId);
+        const { crons } = state;
         if (!crons.length) return `No scheduled tasks.\n\n${usage}`;
+        const platformByChannel = new Map(
+          state.channels.map(({ id, platform }) => [id, context.platformLabel(platform)]),
+        );
         return [
           `Scheduled tasks: ${crons.length}`,
           ...crons.map((cron) => {
             const running = activeTask(cron.id);
-            const activity = [
+            const heading = [
+              `#${cron.id}`,
+              cron.enabled ? "Enabled" : "Disabled",
               running ? `Active task: #${running.id}` : "",
               cron.pendingRuns.length ? `Pending: ${cron.pendingRuns.length}` : "",
             ]
               .filter(Boolean)
               .join(" · ");
-            return `#${cron.id} · ${cron.enabled ? "Enabled" : "Disabled"}${activity ? ` · ${activity}` : ""}\n${cron.expression}\nAgent: ${context.agentLabel(cron.agent)}\nModel: ${formatModel(cron.model, cron.reasoningEffort)}\nPermissions: ${context.permissionLabel(cron.agent, cron.permissionMode)}\nTimezone: ${cron.timezone}\nDirectory: ${cron.cwd}\nTask: ${cron.prompt}\nNext: ${formatTime(cron.nextRunAt, cron.timezone)}`;
+            return [
+              heading,
+              cron.expression,
+              `Platform: ${platformByChannel.get(cron.channelId) ?? "Unknown"}`,
+              `Agent: ${context.agentLabel(cron.agent)}`,
+              `Model: ${formatModel(cron.model, cron.reasoningEffort)}`,
+              `Permissions: ${context.permissionLabel(cron.agent, cron.permissionMode)}`,
+              `Timezone: ${cron.timezone}`,
+              `Directory: ${cron.cwd}`,
+              `Task: ${cron.prompt}`,
+              `Next: ${formatTime(cron.nextRunAt, cron.timezone)}`,
+            ].join("\n");
           }),
         ].join("\n\n");
       }
@@ -145,10 +162,9 @@ export function createCrons(context: {
         });
       }
       const action = input.match(/^(del|enable|disable)\s+([1-9]\d*)$/);
-      if (!action || !Number.isSafeInteger(Number(action[2]))) return usage;
-      const cron = state.crons.find(
-        (item) => item.id === Number(action[2]) && item.channelId === channelId,
-      );
+      const id = Number(action?.[2]);
+      if (!action || !Number.isSafeInteger(id)) return usage;
+      const cron = state.crons.find((item) => item.id === id);
       if (!cron) return "Schedule not found. Send /cron to see task IDs.";
       if (action[1] === "enable" && cron.enabled)
         return `Cron #${cron.id} is already enabled.\nNext: ${formatTime(cron.nextRunAt, cron.timezone)} (${cron.timezone})`;
@@ -167,7 +183,7 @@ export function createCrons(context: {
           current.nextRunAt = nextRunAt;
           current.pendingRuns = [];
         }
-        return `Cron #${current.id} ${action[1] === "del" ? "deleted" : current.enabled ? "enabled" : "disabled"}.${action[1] === "enable" ? `\nNext: ${formatTime(nextRunAt, current.timezone)} (${current.timezone})` : active ? "\nThe active task will continue. Use /interrupt to interrupt it." : ""}`;
+        return `Cron #${current.id} ${action[1] === "del" ? "deleted" : current.enabled ? "enabled" : "disabled"}.${action[1] === "enable" ? `\nNext: ${formatTime(nextRunAt, current.timezone)} (${current.timezone})` : active ? "\nThe active task will continue." : ""}`;
       });
     },
     recoverCrons(source: Source, now = Date.now()) {

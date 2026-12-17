@@ -70,6 +70,7 @@ try {
       if (!plugin) throw new Error(`Unknown IM plugin: ${id}`);
       return plugin.capabilities;
     },
+    platformLabel: (id) => imPlugins.get(id)?.label ?? id,
     agentLabel: (id) => agents.get(id)?.name ?? id,
     permissionLabel: (agentId, mode) => {
       const modes = agents.get(agentId)?.permissionModes;

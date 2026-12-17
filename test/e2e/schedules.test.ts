@@ -2,23 +2,29 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { sandbox } from "./sandbox.js";
 
-test("a schedule is private to its chat and can be paused, resumed and removed", async (t) => {
-  const { im, service } = await sandbox(t).start();
-  const month = ((new Date().getUTCMonth() + 6) % 12) + 1;
+test("another chat can pause, resume and delete a schedule without redirecting results", async (t) => {
+  const { im, service } = await sandbox(t).start({
+    timeZone: "UTC",
+    now: Date.UTC(2026, 0, 1, 9),
+  });
   await im.tg("/cron add 65 9 * * * bad timer", /Invalid cron/i);
-  const created = await im.tg(`/cron add 0 9 1 ${month} * check reports`, /created.*enabled/i);
+  await im.wx("/cron", /No scheduled tasks/);
+  const created = await im.tg("/cron add * * * * * check reports", /created.*enabled/i);
   const id = created.text.match(/#(\d+)/)?.[1];
   assert.ok(id);
-  await im.wx("/cron", /No scheduled tasks/);
-  await im.wx(`/cron disable ${id}`, /not found/);
-  await im.wx(`/cron del ${id}`, /not found/);
   await im.tg("/cron", /Enabled[\s\S]*check reports/);
-  await im.tg(`/cron disable ${id}`, /disabled/);
-  await im.tg("/cron", /Disabled[\s\S]*check reports/);
-  await im.tg(`/cron enable ${id}`, /enabled/);
+  await im.wx(`/cron disable ${id}`, /disabled/);
+  const disabled = await im.tg("/cron", /Disabled[\s\S]*check reports/);
+  assert.match(disabled.text, /Platform: Telegram/);
+  await im.wx(`/cron enable ${id}`, /enabled/);
   await im.tg("/cron", /Enabled[\s\S]*check reports/);
-  await im.tg(`/cron del ${id}`, /deleted/);
+  service.advanceTime(60_000);
+  await im.expectReply("telegram", /Codex reply for check reports/);
+  await im.wx(`/cron del ${id}`, /deleted/);
   await im.tg("/cron", /No scheduled tasks/);
+  await im.wx(`/cron disable ${id}`, /not found/);
+  await im.wx(`/cron enable ${id}`, /not found/);
+  await im.wx(`/cron del ${id}`, /not found/);
   await service.stop();
   for (const reply of im.replies)
     if (reply.platform === "weixin") assert.doesNotMatch(reply.text, /check reports/);
@@ -46,7 +52,7 @@ test("schedules run alongside other tasks and disabling one clears only its wait
   await im.choose(first, /Allow once/, /检查已通过/);
   const second = await im.expectReply("weixin", /Approval[\s\S]*npm run check/, from);
   await im.wx("/cron", /Active task: #\d+ · Pending: 1/);
-  await im.wx(`/cron disable ${id}`, /disabled[\s\S]*active task will continue/i);
+  await im.tg(`/cron disable ${id}`, /disabled[\s\S]*active task will continue/i);
   await im.choose(second, /Decline/, /检查未执行/);
   const afterDisable = im.replies.length;
   service.advanceTime(60_000);
@@ -74,6 +80,13 @@ test("each trigger runs in order after the previous run finishes, without blocki
   service.advanceTime(120_000);
   await im.expectReply("telegram", /Codex reply for 跨平台汇总/);
   await im.wx("/cron", /Active task: #\d+ · Pending: 2[\s\S]*Next: .*09:04/);
+  const list = await im.tg("/cron", /Scheduled tasks: 2/);
+  assert.match(list.text, /Active task: #\d+ · Pending: 2/);
+  assert.match(list.text, /运行检查/);
+  assert.match(list.text, /跨平台汇总/);
+  const schedules = list.text.split("\n\n");
+  assert.match(schedules.find((entry) => entry.includes("运行检查")) ?? "", /Platform: WeChat/);
+  assert.match(schedules.find((entry) => entry.includes("跨平台汇总")) ?? "", /Platform: Telegram/);
 
   for (const time of ["09:02", "09:03"]) {
     const from = im.replies.length;
@@ -105,12 +118,14 @@ test("after a restart only enabled schedules run, with successes and failures se
   await im.wx(`/cron disable ${paused}`, /disabled/);
   await im.wx(`/cron del ${removed}`, /deleted/);
   const id = await add(im.wx, "整点检查");
-  await add(im.tg, "生成故障报告");
+  const report = await add(im.tg, "生成故障报告");
   await service.stop();
   const restarted = app.run(im.port, "UTC");
-  const list = await im.wx("/cron", /Scheduled tasks: 2/);
-  assert.match(list.text, /Disabled[\s\S]*暂停项目/);
-  assert.doesNotMatch(list.text, /移除项目|生成故障报告/);
+  const all = await im.wx("/cron", /Scheduled tasks: 3/);
+  assert.match(all.text, /Disabled[\s\S]*暂停项目/);
+  assert.match(all.text, /整点检查/);
+  assert.match(all.text, /生成故障报告/);
+  assert.doesNotMatch(all.text, /移除项目/);
   const start = im.replies.length;
   await t.waitFor(
     () => {
@@ -122,10 +137,14 @@ test("after a restart only enabled schedules run, with successes and failures se
     },
     { timeout: 75_000, interval: 250 },
   );
+  const delivered = im.replies.slice(start);
+  await im.tg(`/cron del ${report}`, /deleted/);
+  const list = await im.wx("/cron", /Scheduled tasks: 2/);
+  assert.match(list.text, /Disabled[\s\S]*暂停项目/);
+  assert.doesNotMatch(list.text, /移除项目|生成故障报告/);
   await im.wx(`/cron del ${id}`, /deleted/);
   await im.wx("上次我说了什么", /上一条消息是当前会话内容/);
   await restarted.stop();
-  const delivered = im.replies.slice(start);
   assert.equal(delivered.filter((r) => r.text.includes("Codex reply for 整点检查")).length, 1);
   for (const reply of delivered) {
     assert.doesNotMatch(reply.text, /暂停项目|移除项目/);
