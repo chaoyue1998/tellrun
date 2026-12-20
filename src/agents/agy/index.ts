@@ -386,7 +386,7 @@ export async function createAgyAgent(command = "agy"): Promise<Agent> {
     const base = cachedModes.length
       ? cachedModes.map((mode) => ({ ...mode }))
       : fallbackPermissionModes.map((mode) => ({ ...mode }));
-    const preferredDefault = cachedDefaultModeId ?? "auto";
+    const preferredDefault = base.some((mode) => mode.id === "auto") ? "auto" : cachedDefaultModeId;
     const index = base.findIndex((mode) => mode.id === preferredDefault);
     if (index > 0) {
       const [preferred] = base.splice(index, 1);
@@ -818,7 +818,7 @@ export async function createAgyAgent(command = "agy"): Promise<Agent> {
     async createSession(input, signal) {
       try {
         const rpc = await ensureRpc(signal);
-        const explicitModeId = input.permissionMode ?? undefined;
+        let explicitModeId = input.permissionMode;
         if (explicitModeId && !isSupportedPermissionMode(explicitModeId)) {
           throw new AgentError(
             "Antigravity permission mode unavailable. Choose another mode with /permissions.",
@@ -826,6 +826,7 @@ export async function createAgyAgent(command = "agy"): Promise<Agent> {
         }
         const created = await createSessionOnRpc(rpc, input.cwd, signal);
         updateCachedCatalog(created, true);
+        if (isSupportedPermissionMode("auto")) explicitModeId ??= "auto";
         try {
           if (explicitModeId) {
             await controlRequest(
@@ -1110,7 +1111,7 @@ export async function createAgyAgent(command = "agy"): Promise<Agent> {
       const runtime: AgyTaskRuntime = { controller, promptDispatched: false };
       tasks.set(input.taskId, runtime);
 
-      const explicitModeId = input.permissionMode ?? undefined;
+      let explicitModeId = input.permissionMode;
       if (explicitModeId && !isSupportedPermissionMode(explicitModeId)) {
         tasks.delete(input.taskId);
         return {
@@ -1293,6 +1294,7 @@ export async function createAgyAgent(command = "agy"): Promise<Agent> {
           sessionId = created.sessionId;
           createdInRun = true;
           updateCachedCatalog(created, true);
+          if (isSupportedPermissionMode("auto")) explicitModeId ??= "auto";
         }
         runtime.sessionId = sessionId;
 

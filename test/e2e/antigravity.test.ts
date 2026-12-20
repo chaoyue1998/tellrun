@@ -2,6 +2,19 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { sandbox } from "./sandbox.js";
 
+test("Antigravity defaults new sessions to Auto and keeps the selected permission", async (t) => {
+  const { im, service } = await sandbox(t).start();
+  await im.tg("/agent agy", /Agent: Antigravity/);
+  await im.tg("报告权限", /ACP mode: auto/);
+  await im.tg("/new Audit", /New session/);
+  await im.tg("报告权限", /ACP mode: auto/);
+  const menu = await im.tg("/permissions", /Permissions/);
+  await im.choose(menu, /Plan/, /Selected.*Plan/);
+  await im.tg("/new Review", /Review[\s\S]*Permissions: Plan/);
+  await im.tg("报告权限", /ACP mode: plan/);
+  await service.stop();
+});
+
 test("the Antigravity conversation and history survive a service restart", async (t) => {
   const app = sandbox(t);
   const { im, service } = await app.start();

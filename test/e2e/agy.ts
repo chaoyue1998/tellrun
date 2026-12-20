@@ -14,6 +14,7 @@ type Session = {
   sessionId: string;
   cwd: string;
   title?: string;
+  mode?: string;
   history: { prompt: string; reply: string }[];
 };
 const archive = new URL("./agy-fixture.json", import.meta.url);
@@ -63,6 +64,12 @@ for await (const line of createInterface({ input: process.stdin })) {
       send({ id, result: { sessionId } });
       break;
     }
+    case "session/set_config_option":
+      if (!session || params.configId !== "mode") throw new Error("Invalid mode request");
+      session.mode = params.value;
+      save();
+      send({ id, result: {} });
+      break;
     case "session/list":
       send({
         id,
@@ -88,6 +95,10 @@ for await (const line of createInterface({ input: process.stdin })) {
         break;
       }
       const prompt = params.prompt[0].text;
+      if (prompt === "报告权限") {
+        finish(id, session, prompt, `ACP mode: ${session.mode ?? "default"}`);
+        break;
+      }
       if (prompt === "模拟异常退出") process.exit(1);
       if (prompt === "运行检查") {
         const request = randomUUID();
