@@ -24,6 +24,7 @@ export function loadSchedules(
   channels: SavedState["channels"],
   queues: SavedState["cronStates"] | Schedule[],
   now = Date.now(),
+  deletingId?: number,
 ) {
   const previous = new Map(queues.map((row) => [row.id, row] as const));
   const channelIds = new Set(channels.map((channel) => channel.id));
@@ -31,13 +32,15 @@ export function loadSchedules(
     if (!channelIds.has(cron.channelId))
       throw new Error(`Invalid cron.json: unknown channel for schedule #${cron.id}.`);
     const prior = previous.get(cron.id);
-    // Preserve a due trigger when a command changes an unrelated schedule.
+    // Preserve a due trigger when a command changes an unrelated schedule, and allow
+    // deleting a runtime-paused schedule whose expression and timezone are unchanged.
     if (
       prior &&
       "expression" in prior &&
-      prior.enabled === cron.enabled &&
       prior.expression === cron.expression &&
-      prior.timezone === cron.timezone
+      prior.timezone === cron.timezone &&
+      (prior.enabled === cron.enabled ||
+        (cron.id === deletingId && !prior.enabled && prior.nextRunAt === null))
     )
       return { ...cron, nextRunAt: prior.nextRunAt, pendingRuns: prior.pendingRuns };
     const next = nextRun(cron.expression, cron.timezone, now);
@@ -112,25 +115,36 @@ export function createCrons(context: {
     cron.pendingRuns = [];
     context.enqueueReply(
       cron.channelId,
-      `Cron #${cron.id} disabled: invalid expression or timezone, or no future run. Delete and recreate the schedule.`,
+      `Cron #${cron.id} paused: no future run could be calculated. Delete it with /cron del ${cron.id} or fix cron.json.`,
     );
   }
 
-  function checkSchedules(apply: boolean, now = Date.now()) {
+  function readSchedules(
+    now = Date.now(),
+    options?: { deletingId?: number; validateAll?: boolean },
+  ) {
     const state = context.read();
     try {
       const config = context.readCrons();
       if (config.nextCronId < state.nextCronId)
         return "Invalid cron.json: nextCronId cannot decrease.";
-      const loaded = loadSchedules(config, state.channels, state.crons, now);
-      if (apply) Object.assign(state, loaded);
+      return loadSchedules(
+        config,
+        state.channels,
+        options?.validateAll ? [] : state.crons,
+        now,
+        options?.deletingId,
+      );
     } catch (error) {
       return error instanceof Error ? error.message : "Cannot read cron.json.";
     }
   }
 
   return {
-    checkCronConfig: () => checkSchedules(false),
+    checkCronConfig() {
+      const loaded = readSchedules(Date.now(), { validateAll: true });
+      return typeof loaded === "string" ? loaded : undefined;
+    },
     handleCron(channelId: number, args: string, now = Date.now()) {
       const state = context.read();
       const channel = state.channels.find((item) => item.id === channelId);
@@ -187,9 +201,10 @@ export function createCrons(context: {
         const nextRunAt = nextRun(expression, timezone, now);
         if (!prompt || nextRunAt === null)
           return `Invalid cron expression or no future run. Use five fields.\n\n${usage}`;
-        const error = checkSchedules(true, now);
-        if (error) return error;
+        const loaded = readSchedules(now);
+        if (typeof loaded === "string") return loaded;
         return context.changeSchedule(() => {
+          Object.assign(state, loaded);
           const id = state.nextCronId++;
           state.crons.push({
             id,
@@ -212,9 +227,9 @@ export function createCrons(context: {
       const action = input.match(/^(del|enable|disable)\s+([1-9]\d*)$/);
       const id = Number(action?.[2]);
       if (!action || !Number.isSafeInteger(id)) return usage;
-      const error = checkSchedules(true, now);
-      if (error) return error;
-      const cron = state.crons.find((item) => item.id === id);
+      const loaded = readSchedules(now, action[1] === "del" ? { deletingId: id } : undefined);
+      if (typeof loaded === "string") return loaded;
+      const cron = loaded.crons.find((item) => item.id === id);
       if (!cron) return "Schedule not found. Send /cron to see task IDs.";
       if (action[1] === "enable" && cron.enabled)
         return `Cron #${cron.id} is already enabled.\nNext: ${formatTime(cron.nextRunAt, cron.timezone)} (${cron.timezone})`;
@@ -224,6 +239,7 @@ export function createCrons(context: {
         return "No future run could be calculated. Delete and recreate the schedule.";
       if (action[1] === "disable" && !cron.enabled) return `Cron #${id} is already disabled.`;
       return context.changeSchedule(() => {
+        Object.assign(state, loaded);
         const active = activeTask(cron.id);
         if (action[1] === "del") state.crons = state.crons.filter((item) => item.id !== cron.id);
         else {
