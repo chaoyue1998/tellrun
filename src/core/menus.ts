@@ -93,7 +93,6 @@ export function createMenus(context: {
       "cursors" in menu
         ? `Sessions · Page ${page + 1}\n${menu.options.length ? "Choose a session to switch." : "No sessions on this page. Go back or refresh with /list."}`
         : `Directory: ${channel.cwd}\nDirectories · Page ${page + 1}/${pages}\nChoose a directory to switch and start a new session.\nUse /cwd /absolute/path to enter another directory.`;
-    // A page can contain different sessions when revisited, even in the same message.
     const previous = menu.messages[0]?.messageId;
     if (previous !== undefined) menu.id = crypto.randomUUID();
     showMenu(channel, menu, heading, previous);

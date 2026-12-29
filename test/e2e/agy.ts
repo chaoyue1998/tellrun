@@ -9,7 +9,6 @@ if (process.argv[2] === "--version") {
 }
 if (process.argv[2] !== "acp") process.exit(1);
 
-// This stand-alone ACP peer owns its conversation history across launches.
 type Session = {
   sessionId: string;
   cwd: string;

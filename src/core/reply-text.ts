@@ -2,7 +2,6 @@ function* chunks(text: string, limit: number) {
   let start = 0;
   while (start < text.length) {
     let end = Math.min(start + limit, text.length);
-    // Prefer whole lines when splitting long text and menus.
     if (end < text.length) {
       const newline = text.slice(start, end).lastIndexOf("\n");
       if (newline >= limit / 2) end = start + newline + 1;

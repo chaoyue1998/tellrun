@@ -47,7 +47,6 @@ export class WeixinError extends Error {
 
 const resultSchema = z.object({ ret: z.number().nullish(), errcode: z.number().nullish() });
 
-// iLink uses uint64 identifiers, including numbers larger than Number.MAX_SAFE_INTEGER.
 function parseId(key: string, value: unknown, context?: { source?: string }) {
   if (typeof value === "number" && ["message_id", "msg_id", "svr_id", "seq"].includes(key))
     return context?.source ?? String(value);

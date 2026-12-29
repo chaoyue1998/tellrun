@@ -89,7 +89,6 @@ export async function bindWeixin(
   throw new Error("WeChat QR code expired. Run tellrun setup to scan again.");
 }
 
-// Checking the account config leaves the running service's long poll and cursor untouched.
 export async function checkWeixinBinding(config: WeixinConfig) {
   try {
     await getWeixinBotConfig(config, AbortSignal.timeout(5_000));

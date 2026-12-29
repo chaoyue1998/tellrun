@@ -24,7 +24,6 @@ export type Menu = NonNullable<Channel[(typeof menuFields)[MenuKind]]>;
 type OpenMenu = { kind: MenuKind; menu: Menu };
 type Input = IncomingMessage["content"];
 
-// Session IDs, command arguments and settings come from the displayed options.
 export type Action =
   | Exclude<Input, { type: "menu" | "command" }>
   | (Extract<Input, { type: "command" }> & { menuMessageId?: MessageId })
@@ -56,7 +55,6 @@ export function menuPage(menu: Menu) {
   const { options } = menu;
   if (!("page" in menu)) return { options, page: 0, pages: 1 };
   const { page } = menu;
-  // Session results are already paged by the agent. Directories are paged locally.
   if ("cursors" in menu) return { options, page, pages: menu.cursors.length };
   const start = page * listPageSize;
   return {
@@ -146,7 +144,6 @@ export function resolveChoice(
     return select(only, answer, false);
   }
 
-  // Only fall back to a full quote when one side lacks a server ID.
   function matches(message: { messageId: MessageId; text: string }) {
     if (
       replyToMessageId !== undefined &&

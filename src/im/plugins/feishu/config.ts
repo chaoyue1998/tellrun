@@ -17,7 +17,6 @@ export const feishuSchema = z.strictObject({
 });
 export type FeishuConfig = z.output<typeof feishuSchema>;
 
-// SDK diagnostics can include raw HTTP requests and app credentials.
 const ignoreSdkLog = () => {};
 export const feishuSdkLogger = {
   error: ignoreSdkLog,

@@ -21,7 +21,6 @@ export function detectImageMimeType(bytes: Buffer): string | undefined {
   return undefined;
 }
 
-// Read the same regular file that was validated, including when an upload is retried.
 export async function readOutgoingAttachment(path: string, maxBytes: number) {
   const sandboxFile = path.startsWith(`${sandboxFileRoot}/`);
   if (sandboxFile) {

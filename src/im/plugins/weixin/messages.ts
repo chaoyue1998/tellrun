@@ -74,7 +74,6 @@ function incomingContent(items: z.infer<typeof itemSchema>[]): IncomingMessage["
   const text = parts.join("\n").trim();
   if (attachments.length) return { type: "attachments", attachments, text };
   if (!text) return { type: "unsupported" };
-  // Speech recognition must never select an option, approve a request or run a chat command.
   if (transcribed) return { type: "text", text, transcribed };
   const id = quote?.svr_id || quote?.message_item?.msg_id || undefined;
   const original = quote?.message_item?.text_item?.text ?? (quote && !id ? "" : undefined);

@@ -1,7 +1,4 @@
 #!/bin/sh
-# Tellrun installer and setup launcher for Linux and macOS.
-# Usage:
-#   curl -fsSL https://raw.githubusercontent.com/chaoyue1998/tellrun/main/install.sh | sh
 
 set -eu
 

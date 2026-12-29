@@ -14,7 +14,6 @@ export const cli = fileURLToPath(new URL("../../dist/cli.js", import.meta.url));
 const redirect = new URL("./redirect.ts", import.meta.url).href;
 
 export function sandbox(t: TestContext) {
-  // macOS limits Unix socket paths to 104 bytes, shorter than some TMPDIR paths.
   const home = mkdtempSync(join(process.platform === "darwin" ? "/tmp" : tmpdir(), "tellrun-"));
   const dir = join(home, ".tellrun");
   mkdirSync(dir);

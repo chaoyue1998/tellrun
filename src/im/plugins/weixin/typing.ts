@@ -7,7 +7,6 @@ import type { WeixinConfig } from "./config.js";
 
 const typingResult = z.object({});
 
-// An independent loop keeps slow typing requests out of polling and message delivery.
 export async function runWeixinTyping(
   config: WeixinConfig,
   channel: ChannelIdentity,

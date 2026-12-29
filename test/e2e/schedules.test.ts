@@ -105,7 +105,6 @@ test("after a restart only enabled schedules run, with successes and failures se
   const app = sandbox(t);
   const { im, service } = await app.start({ timeZone: "UTC" });
   await im.wx("当前会话内容", /Codex reply for 当前会话内容/);
-  // Allow at least ten seconds for setup and reboot, even near a minute boundary.
   const minute = new Date(Date.now() + 70_000).getUTCMinutes();
   const add = async (chat: typeof im.wx, task: string) => {
     const created = await chat(`/cron add ${minute} * * * * ${task}`, /created.*enabled/i);

@@ -32,7 +32,6 @@ export function createFeishuAttachmentLoader(channel: Pick<LarkChannel, "rawClie
       const { fileId, sourceMessageId } = attachment;
       if (!sourceMessageId || !/^[\w-]+$/.test(sourceMessageId) || !/^[\w-]+$/.test(fileId))
         throw new AttachmentError("Invalid Feishu attachment reference. Resend the attachment.");
-      // The generated messageResource.get helper cannot cancel a pending HTTP request.
       return channel.rawClient.request<Readable>({
         url: `/open-apis/im/v1/messages/${sourceMessageId}/resources/${fileId}`,
         method: "GET",

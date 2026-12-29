@@ -36,7 +36,6 @@ export function readCard(card: { body?: Element; text?: string }) {
   return { text: lines.join("\n"), actions };
 }
 
-// Feishu's long connection carries JSON events inside protobuf frames.
 const frame = protobuf
   .parse(`
   message Header { required string key = 1; required string value = 2; }

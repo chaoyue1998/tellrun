@@ -1,9 +1,6 @@
 export interface ImCapabilities {
-  /** Maximum UTF-16 length of a Markdown message including its heading and part number. */
   markdownLimit: number;
-  /** Push events expire after this window. Polling transports release events with confirmUpdates. */
   deduplicationTtlMs?: number;
-  /** How a user can provide instructions when sending a photo or file. */
   attachments: "none" | "caption" | "separate";
   choices: "buttons" | "numbered" | "none";
   editMessages: boolean;

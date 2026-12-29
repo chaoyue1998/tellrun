@@ -57,7 +57,6 @@ test("terminal help, command help and version are available before setup", (t) =
 test("first-time Telegram setup in a terminal can save credentials and receive the first task", async (t) => {
   const app = sandbox(t);
   const { im } = await app.fixtures();
-  // Allocate a pseudo-terminal so the wizard receives real keystrokes.
   const [program, ...args] =
     process.platform === "darwin"
       ? ([

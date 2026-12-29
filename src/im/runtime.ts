@@ -102,7 +102,6 @@ export function startImPlugins(options: {
             stopConnection(connection);
             await Promise.allSettled(workers);
           }
-          // Also surface a failed receipt write while other workers were shutting down.
           await Promise.all(workers);
         }
       } finally {

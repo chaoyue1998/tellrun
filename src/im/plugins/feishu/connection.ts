@@ -33,7 +33,6 @@ function incomingContent(message: NormalizedMessage): IncomingMessage["content"]
 }
 
 function messageCard(text: string, markdown: boolean, buttons: ImReply["buttons"] = []) {
-  // Feishu deduplicates clicks by card, operator and button value across updates.
   const revision = buttons.length ? randomUUID() : undefined;
   return {
     schema: "2.0",
@@ -64,7 +63,6 @@ function messageCard(text: string, markdown: boolean, buttons: ImReply["buttons"
 
 function failureCode(error: unknown) {
   if (error instanceof AttachmentError) return "attachment";
-  // Sends are wrapped, while updateCard propagates the original HTTP error.
   const cause = error instanceof LarkChannelError ? error.cause : error;
   const http = cause as {
     response?: { status?: number; data?: { code?: number } };
@@ -72,7 +70,6 @@ function failureCode(error: unknown) {
   } | null;
   const status = http?.response?.status;
   const apiCode = http?.response?.data?.code;
-  // IM can report a per-chat frequency limit as HTTP 400.
   if (status === 429 || apiCode === 230020 || apiCode === 99991400 || apiCode === 99991401)
     return "rate_limited";
   if (status === 401 || status === 403) return "permission_denied";
@@ -91,7 +88,6 @@ export function createFeishuConnection(
   { handleMessage, state, logger, reportStatus }: ImContext,
 ) {
   const source = { platform: "feishu", accountId: config.appId, userId: config.ownerOpenId };
-  // Bot-menu clicks carry only the operator's open_id, which also addresses their DM for sends.
   const identity = { ...source, chatId: source.userId };
   let ownerDmChatId: string | undefined;
   const channel = createLarkChannel({
@@ -102,7 +98,6 @@ export function createFeishuConnection(
     loggerLevel: LoggerLevel.error,
     logger: feishuSdkLogger,
     policy: { dmMode: "allowlist", dmAllowlist: [source.userId] },
-    // Each event has its own command, reply target and attachment source message.
     safety: { batch: { text: { delayMs: 0 } } },
     outbound: { retry: { maxAttempts: 1 } },
     httpTimeoutMs: 60_000,
@@ -159,7 +154,6 @@ export function createFeishuConnection(
         return;
       const content = parseButton(value.data, event.messageId);
       if (!content) return;
-      // When a menu opens the first card (or after a restart), no DM message has supplied its chat ID yet.
       if (!ownerDmChatId) {
         try {
           if ((await channel.getChatMode(event.chatId)) !== "p2p") return;
@@ -196,7 +190,6 @@ export function createFeishuConnection(
     try {
       if (!connected) channel.rawWsClient?.close({ force: true });
     } finally {
-      // The SDK ignores disconnect until a pending handshake has settled.
       if (connecting) await Promise.allSettled([connecting]);
       await channel.disconnect();
     }
@@ -222,7 +215,6 @@ export function createFeishuConnection(
           !["format_error", "target_revoked"].includes(failureCode(error))
         )
           throw error;
-        // A recalled or no longer editable draft must not swallow the final result.
       }
     }
     try {
@@ -304,7 +296,6 @@ export function createFeishuConnection(
         ...(Number.isFinite(seconds) && seconds > 0 && { retryAfterSeconds: seconds }),
       };
     }
-    // An upload failure precedes message creation. A lost send response can follow it.
     if (
       reply.attachment &&
       code !== "not_connected" &&

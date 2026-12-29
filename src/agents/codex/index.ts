@@ -1183,7 +1183,6 @@ export async function createCodexAgent(command = "codex"): Promise<Agent> {
               (message.method === "item/completed" || !messages.has(event.item.id))
             ) {
               messages.set(event.item.id, text);
-              // Deliver the final answer once the session can accept the next task.
               if (!finalAnswer || event.item.delivery === "async") publishPreview();
             }
             if (

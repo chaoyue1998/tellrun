@@ -257,7 +257,6 @@ export function createTelegramConnection(
           const conflictDelay = pollingConflictRetryDelaysMs[conflictAttempts];
           if (conflictDelay === undefined) throw error;
           if (conflictType === "webhook") {
-            // setWebhook interrupts polling before Telegram finishes validating the URL.
             webhookSetupPending ||= /terminated by setWebhook request/i.test(error.description);
             if (!webhookSetupPending) {
               const webhook = await retryConnection(() => bot.api.getWebhookInfo());
@@ -479,7 +478,6 @@ export function createTelegramConnection(
   }
 
   function classifyDeliveryError(error: unknown, reply: ImReply): ImDeliveryFailure | undefined {
-    // No request reached Telegram if the socket never connected.
     if (
       error instanceof HttpError &&
       error.error instanceof Error &&

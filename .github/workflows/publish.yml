@@ -30,5 +30,4 @@ jobs:
       - run: npm run check
       - run: npm test
 
-      # prepack 会在发布前构建 dist。
       - run: npm publish --access public

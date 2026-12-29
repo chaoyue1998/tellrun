@@ -15,7 +15,6 @@ export type ImSource = Omit<ChannelIdentity, "chatId">;
 export interface ImContext {
   logger: Logger;
   capabilities: ImCapabilities;
-  /** The detail is displayed in chat. Use a short reason without credentials or raw SDK errors. */
   reportStatus(status: "online" | "reconnecting" | "stopped", detail?: string): void;
   handleMessage: MessageHandler;
   state: Pick<
@@ -33,7 +32,6 @@ export interface ImContext {
   >;
 }
 
-/** Platform-facing payload. The runtime owns queue metadata and delivery receipts. */
 export interface ImReply {
   chatId: string;
   text: string;
@@ -55,12 +53,9 @@ export interface ImConnection {
   start(): Promise<void>;
   stop(): void | Promise<void>;
   prepareAttachments: AttachmentLoader;
-  /** Avoid claiming queued replies while a connection is temporarily paused. */
   canDeliver?(): boolean;
   deliver(reply: ImReply): Promise<MessageId>;
-  /** Unclassified exceptions stop the service. A disconnected source keeps its pending reply. */
   classifyDeliveryError?(error: unknown, reply: ImReply): ImDeliveryFailure | undefined;
-  /** Send a draft preview when the text queue has no deliverable reply. */
   preview?(source: ImSource): Promise<void>;
 }
 
@@ -73,7 +68,6 @@ export interface ImPlugin<Config = unknown> {
   capabilities: ImCapabilities;
   readEnv(env: NodeJS.ProcessEnv): Record<string, string>;
   configure(current?: unknown): Promise<Config>;
-  // loadConfig has already validated and normalized this plugin's config using its schema.
   createConnection(config: Config, context: ImContext): ImConnection | Promise<ImConnection>;
 }
 

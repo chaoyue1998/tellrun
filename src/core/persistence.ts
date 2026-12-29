@@ -36,7 +36,6 @@ export function savedState(state: State): SavedState {
     interactions: state.interactions
       .filter((item) => item.status !== "closed" && item.messages.length)
       .map((item) => ({ taskId: item.taskId, messageIds: item.messages.map((m) => m.messageId) })),
-    // Open prompts expire on restart. Keep final edits and ordinary deliveries.
     outbox: state.outbox.flatMap(({ menuId, interactionId, questionIndex, promptEnd, ...reply }) =>
       menuId || (interactionId && reply.messageId === undefined) ? [] : [reply],
     ),

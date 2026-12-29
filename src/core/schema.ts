@@ -226,7 +226,6 @@ type Interaction = Omit<AgentInteraction, "questions"> & {
   messages: { messageId: MessageId; questionIndex?: number | undefined; text: string }[];
 };
 
-// Menus, questions and the calculated schedule exist only while the service is running.
 export type State = Pick<SavedState, "inboundUpdates" | "nextTaskId" | "tasks"> & {
   channels: (Omit<SavedState["channels"][number], "menuMessageIds"> & ChannelMenus)[];
   crons: (CronConfig["crons"][number] & { nextRunAt: number | null; pendingRuns: number[] })[];

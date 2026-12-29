@@ -38,7 +38,6 @@ const models = ["Basic", "Pro"].map((name) => ({
   })),
 }));
 
-// A local Codex app-server. Conversations live here across Tellrun restarts.
 export async function startCodex(home: string) {
   const path = join(home, "codex");
   writeFileSync(path, '#!/bin/sh\n[ "$1" = "--version" ] && echo "codex-cli 1.0.0"\n', {
@@ -51,7 +50,6 @@ export async function startCodex(home: string) {
   const threads = new Map<string, Thread>();
   sockets.on("connection", (socket) => {
     const send = (data: object) => socket.send(JSON.stringify(data));
-    // A single connection can have several outstanding server requests.
     const pending = new Map<string, { turnId: string; answer: (result: Answer) => void }>();
     const steering = new Map<string, (input: Input[]) => void>();
     socket.on("message", (data) => {
@@ -337,7 +335,6 @@ export async function startCodex(home: string) {
             copyImage(image.path);
             return finish("已复制图片");
           }
-          // Only consume the user documents explicitly delivered to the agent.
           const document = prompt.match(/\/[^"\n]+\.txt\b/)?.[0];
           if (document?.startsWith(`${home}/`)) thread.documents.push(document);
           if (document || prompt === "重新校验两份文件") {

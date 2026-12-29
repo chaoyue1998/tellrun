@@ -1,5 +1,3 @@
-// The outbox has already split Markdown at the platform limit and reopened fenced
-// blocks on each page. Keep every replacement at most as long as its input.
 export function formatWeixinMarkdown(text: string) {
   let fence: string | undefined;
   return text

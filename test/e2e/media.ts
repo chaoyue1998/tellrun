@@ -16,8 +16,6 @@ export type Attachment = { type: "image" | "file"; bytes: Buffer };
 
 export async function multipart(request: IncomingMessage) {
   let raw = await buffer(request);
-  // The Feishu SDK omits filename for binary fields. Preserve bytes when
-  // parsing those fields with FormData, which otherwise decodes them as text.
   if (request.url?.startsWith("/open-apis")) {
     const header = raw.toString("latin1", 0, 4096).match(/name="(image|file)"(?=\r\n)/);
     if (header?.index !== undefined) {
@@ -34,8 +32,6 @@ export async function multipart(request: IncomingMessage) {
   }).formData();
 }
 
-// Simulate the iLink client at both ends of the encrypted CDN transfer.
-// https://github.com/Tencent/openclaw-weixin/blob/main/docs/protocol.md#cdn-media-flow
 export function wechatMedia() {
   const blobs = new Map<string, Buffer>();
   function upload(bytes: Buffer) {

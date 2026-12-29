@@ -32,7 +32,6 @@ export function loadSchedules(
     if (!channelIds.has(cron.channelId))
       throw new Error(`Invalid cron.json: unknown channel for schedule #${cron.id}.`);
     const prior = previous.get(cron.id);
-    // Keep due triggers. Deleting an unchanged schedule needs no future run.
     if (
       prior &&
       "expression" in prior &&
@@ -134,7 +133,6 @@ export function createCrons(context: {
 
   return {
     checkCronConfig() {
-      // Recalculate every schedule just as a fresh service would.
       const loaded = readSchedules(Date.now(), []);
       return typeof loaded === "string" ? loaded : undefined;
     },

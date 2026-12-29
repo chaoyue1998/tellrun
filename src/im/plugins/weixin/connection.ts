@@ -89,7 +89,6 @@ export function createWeixinConnection(
         const message = readWeixinMessage(channel, raw);
         if (message) await handleMessage(message);
       }
-      // A crash before this commit replays the batch. State.accept deduplicates its saved events.
       if (signal.aborted) return;
       if (batch.get_updates_buf) {
         cursor = batch.get_updates_buf;
@@ -117,7 +116,6 @@ export function createWeixinConnection(
       return { kind: "disconnected", code };
     }
     if (code === -14) pauseAccount();
-    // The connection owns this pause. Persisting it per reply would also delay a fresh binding.
     if (code === -14 || code === "paused") return { kind: "retry", code, retryAfterSeconds: 0 };
     if (code === 429)
       return {

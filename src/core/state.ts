@@ -340,7 +340,6 @@ export function createState(options: {
     });
   }
 
-  // Only message references survive a restart. Never recreate actionable stale choices.
   for (const channel of saved?.channels ?? []) {
     if (channel.menuMessageIds && capabilitiesFor(channel.platform).editMessages)
       for (const messageId of channel.menuMessageIds)
@@ -361,12 +360,10 @@ export function createState(options: {
     readCrons: options.readCrons,
     applySchedules(schedules, writeConfig) {
       if (writeConfig) {
-        // A new schedule may reference a channel first seen in this message.
         options.save(savedState(state));
         const error = options.saveCrons(scheduleConfig(schedules));
         if (error) return error;
       }
-      // A matching file can still contain edits absent from the running schedules.
       Object.assign(state, schedules);
     },
     read: () => state,
@@ -1259,7 +1256,6 @@ export function createState(options: {
             enqueueReply(channelId, text, { messageId });
           return;
         }
-        // Only the last part contains the options and can accept an answer.
         if (messageId === undefined || !reply.promptEnd) return;
         const interaction = state.interactions.find((item) => item.id === interactionId);
         if (!interaction) return;

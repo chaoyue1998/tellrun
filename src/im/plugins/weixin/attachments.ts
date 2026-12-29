@@ -34,7 +34,6 @@ export function weixinAttachment(item: {
   const size = Number(file?.len);
   return {
     id: randomUUID(),
-    // A queued task can outlive the current poll or process. Store only its CDN reference.
     fileId: JSON.stringify({ ...media, aeskey: image?.aeskey }),
     name: file?.file_name || (image ? "image" : "attachment"),
     kind: image ? "image" : "file",
@@ -105,7 +104,6 @@ export async function uploadWeixinAttachment(
   const key = randomBytes(16);
   const filekey = randomBytes(16).toString("hex");
   const aeskey = key.toString("hex");
-  // iLink specifies AES-128-ECB with PKCS#7 padding and the plaintext MD5.
   const cipher = createCipheriv("aes-128-ecb", key, null);
   const encrypted = Buffer.concat([cipher.update(bytes), cipher.final()]);
   const upload = await botRequest(
