@@ -105,10 +105,10 @@ export const stateSchema = z
       }),
     ),
     interactions: z.array(
-      z.strictObject({
-        taskId: id,
-        messageIds: z.array(messageId).min(1),
-      }),
+      z.union([
+        z.strictObject({ taskId: id, messageIds: z.array(messageId).min(1) }),
+        z.strictObject({ taskId: id, awaitingReceipt: z.literal(true) }),
+      ]),
     ),
     outbox: z.array(
       z.strictObject({

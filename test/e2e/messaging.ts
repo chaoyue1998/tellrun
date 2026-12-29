@@ -29,6 +29,7 @@ export async function startMessaging(t: TestContext) {
   let sequence = 0;
   let responseId = 1000;
   let rateLimited = 0;
+  let withheldText: RegExp | undefined;
   type UploadFailure = "rate-limit" | "withhold-receipt" | "forbidden";
   let nextUpload: UploadFailure | undefined;
   const server = createServer(async (request, response) => {
@@ -127,6 +128,10 @@ export async function startMessaging(t: TestContext) {
             text: item.text_item?.text ?? "",
             ...(media && { attachment: cdn.receive(item.image_item ? "image" : "file", media) }),
           });
+          if (withheldText?.test(item.text_item?.text ?? "")) {
+            withheldText = undefined;
+            return;
+          }
           return response.end(JSON.stringify({ ret: 0, message_id: id }));
         }
       }
@@ -405,6 +410,9 @@ export async function startMessaging(t: TestContext) {
     },
     limitTelegram(times = 1) {
       rateLimited = times;
+    },
+    withholdWechatReceipt(pattern: RegExp) {
+      withheldText = pattern;
     },
     failNextUpload(fault: UploadFailure) {
       nextUpload = fault;

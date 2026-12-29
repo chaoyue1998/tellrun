@@ -17,7 +17,13 @@ export function scheduleConfig(state: Pick<State, "crons" | "nextCronId">): Cron
   };
 }
 
-export function savedState(state: State): SavedState {
+export function savedState(
+  state: State,
+  delivering: Iterable<State["outbox"][number]>,
+): SavedState {
+  const inFlight = new Set<string>();
+  for (const reply of delivering)
+    if (reply.interactionId && reply.promptEnd) inFlight.add(reply.interactionId);
   return {
     channels: state.channels.map((channel) => {
       const { commandMenu, agentMenu, sessionMenu, cwdMenu, permissionMenu, modelMenu, ...saved } =
@@ -34,8 +40,12 @@ export function savedState(state: State): SavedState {
       .filter((cron) => cron.pendingRuns.length)
       .map(({ id, pendingRuns }) => ({ id, pendingRuns })),
     interactions: state.interactions
-      .filter((item) => item.status !== "closed" && item.messages.length)
-      .map((item) => ({ taskId: item.taskId, messageIds: item.messages.map((m) => m.messageId) })),
+      .filter((item) => item.status !== "closed" && (item.messages.length || inFlight.has(item.id)))
+      .map(({ taskId, messages }) =>
+        messages.length
+          ? { taskId, messageIds: messages.map((m) => m.messageId) }
+          : { taskId, awaitingReceipt: true },
+      ),
     outbox: state.outbox.flatMap(({ menuId, interactionId, questionIndex, promptEnd, ...reply }) =>
       menuId || (interactionId && reply.messageId === undefined) ? [] : [reply],
     ),

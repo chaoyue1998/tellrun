@@ -66,3 +66,24 @@ test("a crash during approval closes the old request without replaying the task"
   assert.equal(im.replies.filter((reply) => reply.text.includes("npm run check")).length, 1);
   for (const reply of im.replies) assert.doesNotMatch(reply.text, /检查已通过/);
 });
+
+for (const [prompt, text, choice] of [
+  ["运行检查", /npm run check/, /Allow once/],
+  ["帮我选配色", /选哪种颜色/, /绿色/],
+] as const) {
+  test(`a crash before the WeChat receipt closes the request once for ${prompt}`, async (t) => {
+    const app = sandbox(t);
+    const { im, service } = await app.start();
+    im.withholdWechatReceipt(text);
+    const request = await im.wx(prompt, text);
+    await service.crash();
+    const restarted = app.run(im.port);
+    await im.expectReply("weixin", /Request closed/i);
+    await im.expectReply("weixin", /Unconfirmed/);
+    await im.choose(request, choice, /失效|无法匹配/);
+    await restarted.stop();
+    assert.equal(im.replies.filter((r) => text.test(r.text)).length, 1);
+    assert.equal(im.replies.filter((r) => /Request closed/i.test(r.text)).length, 1);
+    for (const reply of im.replies) assert.doesNotMatch(reply.text, /检查已通过|已选配色/);
+  });
+}

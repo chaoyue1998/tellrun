@@ -89,6 +89,10 @@ export function createState(options: {
 
   let replyId = state.outbox.reduce((max, item) => Math.max(max, item.id), 0);
 
+  function save() {
+    options.save(savedState(state, delivering.values()));
+  }
+
   function update<T>(action: () => T): T {
     if (updating) return action();
     const previous = state;
@@ -102,7 +106,7 @@ export function createState(options: {
           [...delivering.values()].some((reply) => reply.interactionId === item.id) ||
           state.outbox.some((reply) => reply.interactionId === item.id),
       );
-      options.save(savedState(state));
+      save();
       return structuredClone(result);
     } catch (error) {
       state = previous;
@@ -350,17 +354,17 @@ export function createState(options: {
     const channel = state.channels.find((item) => item.id === task?.channelId);
     if (!task || !channel) continue;
     const text = `${taskHeading(task, agentLabel)}\n\nService restarted. Request closed.`;
-    if (capabilitiesFor(channel.platform).editMessages) {
+    if ("messageIds" in interaction && capabilitiesFor(channel.platform).editMessages) {
       for (const messageId of interaction.messageIds) enqueueReply(channel.id, text, { messageId });
     } else enqueueReply(channel.id, text);
   }
-  options.save(savedState(state));
+  save();
 
   const crons = createCrons({
     readCrons: options.readCrons,
     applySchedules(schedules, writeConfig) {
       if (writeConfig) {
-        options.save(savedState(state));
+        save();
         const error = options.saveCrons(scheduleConfig(schedules));
         if (error) return error;
       }
@@ -1221,6 +1225,7 @@ export function createState(options: {
               if (file) file.status = "sending";
             });
           delivering.set(reply.id, structuredClone(reply));
+          if (interaction && reply.promptEnd && !interaction.messages.length) save();
           return structuredClone({
             ...reply,
             chatId: channel.chatId,
