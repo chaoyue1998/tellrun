@@ -21,7 +21,7 @@ export async function manageService(action: ServiceAction, options: ServiceOptio
       agentLine = `\nAgents: ${list}`;
     } catch {}
     console.log(
-      `Config: ${join(appDirectory, "config.json")}\nState: ${join(appDirectory, "state.json")}${agentLine}`,
+      `Config: ${join(appDirectory, "config.json")}\nSchedules: ${join(appDirectory, "cron.json")}\nState: ${join(appDirectory, "state.json")}${agentLine}`,
     );
   }
   if (process.platform === "darwin") return manageLaunchdService(action, options);

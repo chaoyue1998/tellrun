@@ -92,6 +92,10 @@ In any authorized chat on the same Tellrun instance, use `/cron` to list all sch
 
 Each run uses its own session. Different schedules and manual tasks can run at the same time. Runs of the same schedule start one at a time in the order they were triggered. Use `/cron` to see the active task and queue length. Queued runs survive restarts. Tellrun skips triggers missed while offline.
 
+You can edit the `crons` array in `~/.tellrun/cron.json` while Tellrun runs. Change an existing schedule’s `expression`, `timezone`, `prompt` or `enabled`. Keep `id`, `channelId` and `nextCronId` intact. Save, send `/restart`, then check the recalculated next run with `/cron`. Queues follow the schedule ID. Deleting or disabling a schedule clears its queue.
+
+Ordinary messages and task runs leave `cron.json` untouched. Adding, deleting, enabling or disabling a schedule reads the file first and applies saved edits. If the file or an expression is invalid, chat `/restart` and schedule changes report an error and the service keeps its current schedules.
+
 | Command                                                    | Purpose                                                                                                                                                                       |
 | ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `/cron`                                                    | List each schedule’s ID, source platform, enabled status, expression, agent, model, reasoning effort, permissions, time zone, directory, task description, and next run time. |
@@ -126,7 +130,7 @@ Linux and macOS support background services. On other platforms, use `tellrun ru
 
 ### Upgrade
 
-**Upgrading from 3.x with saved schedules?** Stop Tellrun and follow the [4.0.0 upgrade instructions](https://github.com/chaoyue1998/tellrun/releases/tag/v4.0.0) to update the schedule format first. Tellrun cannot start with schedules in the old format.
+**Storage format change.** If your installation keeps schedules in `state.json`, let tasks finish, record the plans shown by `/cron`, stop Tellrun and move the old `state.json` to a backup directory. This version rejects the old format and does not migrate it. After startup, reselect sessions with `/list` and recreate schedules with `/cron add`. Queued runs, deduplication records and unsent replies from the old file will be unavailable.
 
 For a script installation, rerun the one-line installer above. For a global npm installation, run `npm install -g tellrun@latest` in the same npm environment, then restart the background service with `tellrun restart`. If the storage format needs no changes, you can also send `/update` in a private chat.
 
@@ -137,11 +141,14 @@ Run `tellrun setup` to create or update your configuration. For Telegram, leave 
 | Path                         | Contents                                                                                                                         |
 | ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
 | `~/.tellrun/config.json`     | Enabled platforms, bot credentials, authorized user IDs, agent paths, and the optional Telegram proxy.                           |
-| `~/.tellrun/state.json`      | Selected sessions, active tasks, recent results, schedules and pending triggers, interactions, replies, and deduplication state. |
+| `~/.tellrun/cron.json`      | Schedule definitions, destination channel IDs, execution settings and the next schedule ID. |
+| `~/.tellrun/state.json`      | Sessions and preferences, unfinished tasks, queued triggers, prompt message IDs, outgoing replies, file receipts and deduplication records. |
 | `~/.tellrun/attachments/`    | Uploaded images and files, stored under unique IDs to prevent filename collisions.                                               |
 | `~/.tellrun/tellrun.service` | Linux background service definition.                                                                                             |
 | `~/.tellrun/tellrun.plist`   | macOS background service definition.                                                                                             |
 | `~/.tellrun/tellrun.log`     | macOS service diagnostics, available through `tellrun logs`.                                                                     |
+
+Back up and restore `cron.json` and `state.json` together. Each schedule’s `channelId` references a chat in the state file. Leave that file under Tellrun’s control. Replies stay queued until delivery and `/last` reads history from the agent. Each chat keeps the latest 100 settled file receipts and all pending and in-flight receipts.
 
 ### Configuration parameters
 

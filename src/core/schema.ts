@@ -1,13 +1,5 @@
 import { z } from "zod";
-import { listPageSize } from "./types.js";
-
-export const activeTaskStatuses = new Set<string>([
-  "queued",
-  "preparing",
-  "dispatching",
-  "running",
-  "cancelling",
-]);
+import type { AgentInteraction, AgentModel, AgentOption, MessageId } from "./types.js";
 
 const id = z.number().int().positive();
 const messageId = z.union([id, z.string().min(1)]);
@@ -28,20 +20,6 @@ const resultAttachmentSchema = z.strictObject({
   name: z.string().min(1),
   path: z.string().min(1),
   kind: z.enum(["image", "file"]),
-});
-
-const optionSchema = z.strictObject({ id: z.string().min(1), label: z.string() });
-
-const menuSchema = z.strictObject({
-  id: z.uuid(),
-  expiresAt: nonnegativeInteger,
-  options: z.array(optionSchema),
-  messages: z.array(z.strictObject({ messageId, text: z.string() })),
-});
-
-const listMenuSchema = menuSchema.extend({
-  page: nonnegativeInteger,
-  loading: z.boolean(),
 });
 
 const agentSelectionSchema = z.strictObject({
@@ -67,62 +45,27 @@ export const stateSchema = z
         cwd: z.string().min(1),
         agent: z.string().min(1),
         agentStates: z.record(z.string().min(1), agentSelectionSchema),
-        commandMenu: menuSchema.nullish(),
-        agentMenu: menuSchema.nullable(),
         sessionId: z.string().nullable(),
         sessionName: z.string().min(1).optional(),
         sessionGeneration: nonnegativeInteger,
-        sessionMenu: listMenuSchema
-          .extend({
-            options: z.array(optionSchema).max(listPageSize),
-            cursors: z.array(z.string().min(1).nullable()).min(1),
-          })
-          .refine((menu) => menu.cursors[0] === null && menu.page < menu.cursors.length)
-          .nullable(),
-        cwdMenu: listMenuSchema
-          .refine((menu) => menu.page < Math.max(1, Math.ceil(menu.options.length / listPageSize)))
-          .nullable(),
-        fileReceipts: z
-          .array(
-            z.strictObject({
-              taskId: id,
-              sessionId: z.string().nullable(),
-              runId: z.string().nullable(),
-              agent: z.string(),
-              outboxId: id,
-              name: z.string(),
-              status: z.enum(["pending", "sending", "sent", "failed", "unconfirmed"]),
-              messageId: messageId.optional(),
-              detail: z.string().optional(),
-            }),
-          )
-          .default([]),
+        menuMessageIds: z.array(messageId).optional(),
+        fileReceipts: z.array(
+          z.strictObject({
+            taskId: id,
+            sessionId: z.string().nullable(),
+            runId: z.string().nullable(),
+            agent: z.string(),
+            outboxId: id,
+            name: z.string(),
+            status: z.enum(["pending", "sending", "sent", "failed", "unconfirmed"]),
+            messageId: messageId.optional(),
+            detail: z.string().optional(),
+          }),
+        ),
         replyRetryAt: nonnegativeInteger,
         permissionMode: z.string().min(1).nullable(),
-        permissionMenu: menuSchema.nullable(),
         model: z.string().min(1).nullable(),
         reasoningEffort: z.string().min(1).nullable(),
-        modelMenu: z
-          .discriminatedUnion("stage", [
-            menuSchema.extend({ stage: z.literal("loading"), options: z.tuple([]) }),
-            menuSchema.extend({
-              stage: z.literal("model"),
-              options: z
-                .array(
-                  optionSchema.extend({
-                    reasoningEfforts: z.array(optionSchema),
-                    defaultReasoningEffort: z.string(),
-                  }),
-                )
-                .min(1),
-            }),
-            menuSchema.extend({
-              stage: z.literal("reasoning"),
-              model: optionSchema,
-              options: z.array(optionSchema).min(1),
-            }),
-          ])
-          .nullable(),
       }),
     ),
     inboundUpdates: z.array(
@@ -132,24 +75,8 @@ export const stateSchema = z
         expiresAt: nonnegativeInteger.optional(),
       }),
     ),
-    nextCronId: id,
-    crons: z.array(
-      z.strictObject({
-        id,
-        channelId: id,
-        expression: z.string().min(1),
-        timezone: z.string().min(1),
-        prompt: z.string().min(1),
-        cwd: z.string().min(1),
-        agent: z.string().min(1),
-        model: z.string().min(1).nullable(),
-        reasoningEffort: z.string().min(1).nullable(),
-        permissionMode: z.string().min(1).nullable(),
-        enabled: z.boolean(),
-        nextRunAt: nonnegativeInteger.nullable(),
-        pendingRuns: z.array(nonnegativeInteger),
-      }),
-    ),
+    nextTaskId: id,
+    cronStates: z.array(z.strictObject({ id, pendingRuns: z.array(nonnegativeInteger).min(1) })),
     tasks: z.array(
       z.strictObject({
         id,
@@ -174,49 +101,13 @@ export const stateSchema = z
             status: z.enum(["pending", "preparing", "sending", "accepted", "failed"]),
           }),
         ),
-        status: z.enum([
-          "queued",
-          "preparing",
-          "dispatching",
-          "running",
-          "cancelling",
-          "completed",
-          "failed",
-          "cancelled",
-          "interrupted",
-        ]),
-        result: z.string().nullable(),
+        status: z.enum(["queued", "preparing", "dispatching", "running", "cancelling"]),
       }),
     ),
     interactions: z.array(
       z.strictObject({
-        id: z.uuid(),
         taskId: id,
-        kind: z.enum(["approval", "question"]),
-        text: z.string(),
-        expiresAt: nonnegativeInteger.nullable(),
-        blocking: z.boolean(),
-        choices: z.array(optionSchema),
-        questions: z.array(
-          z.strictObject({
-            id: z.string(),
-            header: z.string(),
-            question: z.string(),
-            options: z.array(z.strictObject({ label: z.string(), description: z.string() })),
-            allowText: z.boolean(),
-            answer: z.string().nullable(),
-          }),
-        ),
-        decision: z.string().min(1).nullable(),
-        status: z.enum(["pending", "ready", "sending", "closed"]),
-        resolution: z.string().nullable(),
-        messages: z.array(
-          z.strictObject({
-            messageId,
-            questionIndex: nonnegativeInteger.optional(),
-            text: z.string(),
-          }),
-        ),
+        messageIds: z.array(messageId).min(1),
       }),
     ),
     outbox: z.array(
@@ -234,18 +125,13 @@ export const stateSchema = z
         failureTarget: z.strictObject({ messageId, text: z.string() }).optional(),
         attempts: nonnegativeInteger,
         retryAt: nonnegativeInteger,
-        interactionId: z.uuid().optional(),
-        questionIndex: nonnegativeInteger.optional(),
-        promptEnd: z.boolean().optional(),
         messageId: messageId.optional(),
-        menuId: z.uuid().optional(),
       }),
     ),
   })
   .refine((state) => {
     const channels = new Set(state.channels.map((row) => row.id));
-    const active = state.tasks.filter((row) => activeTaskStatuses.has(row.status));
-    const sessionKeys = active.map((row) =>
+    const sessionKeys = state.tasks.map((row) =>
       JSON.stringify(
         row.sessionId !== null
           ? ["session", row.agent, row.sessionId]
@@ -255,7 +141,7 @@ export const stateSchema = z
       ),
     );
     return (
-      [state.channels, state.tasks, state.outbox, state.crons].every(
+      [state.channels, state.tasks, state.outbox, state.cronStates].every(
         (rows) => new Set(rows.map((row) => row.id)).size === rows.length,
       ) &&
       new Set(
@@ -264,31 +150,92 @@ export const stateSchema = z
       new Set(state.inboundUpdates.map((row) => JSON.stringify([row.channelId, row.eventId])))
         .size === state.inboundUpdates.length &&
       state.inboundUpdates.every((row) => channels.has(row.channelId)) &&
-      state.tasks.every((row) => channels.has(row.channelId)) &&
-      state.crons.every(
+      state.tasks.every((row) => channels.has(row.channelId) && row.id < state.nextTaskId) &&
+      state.channels.every((row) =>
+        row.fileReceipts.every((file) => file.taskId < state.nextTaskId),
+      ) &&
+      state.outbox.every(
         (row) =>
           channels.has(row.channelId) &&
-          row.id < state.nextCronId &&
-          (row.enabled
-            ? row.nextRunAt !== null
-            : row.nextRunAt === null && row.pendingRuns.length === 0),
+          (row.taskId === undefined || row.taskId < state.nextTaskId) &&
+          (row.afterId === undefined || row.afterId < row.id),
       ) &&
-      state.tasks.every((row) => !row.cron || row.cron.id < state.nextCronId) &&
-      state.outbox.every(
-        (row) => channels.has(row.channelId) && (row.afterId === undefined || row.afterId < row.id),
-      ) &&
-      new Set(state.interactions.map((row) => row.id)).size === state.interactions.length &&
-      state.interactions.every(
-        (row) =>
-          state.tasks.some((task) => task.id === row.taskId) &&
-          new Set(row.questions.map((question) => question.id)).size === row.questions.length,
-      ) &&
-      state.outbox.every(
-        (row) =>
-          !row.interactionId || state.interactions.some((item) => item.id === row.interactionId),
-      ) &&
-      new Set(sessionKeys).size === active.length
+      state.interactions.every((row) => state.tasks.some((task) => task.id === row.taskId)) &&
+      new Set(sessionKeys).size === state.tasks.length
     );
   }, "Invalid state IDs, references, or duplicate active sessions.");
 
-export type State = z.infer<typeof stateSchema>;
+export type SavedState = z.infer<typeof stateSchema>;
+
+export const cronConfigSchema = z
+  .strictObject({
+    nextCronId: id,
+    crons: z.array(
+      z.strictObject({
+        id,
+        channelId: id,
+        expression: z.string().min(1),
+        timezone: z.string().min(1),
+        prompt: z.string().refine((value) => value.trim().length > 0),
+        cwd: z.string().min(1),
+        agent: z.string().min(1),
+        model: z.string().min(1).nullable(),
+        reasoningEffort: z.string().min(1).nullable(),
+        permissionMode: z.string().min(1).nullable(),
+        enabled: z.boolean(),
+      }),
+    ),
+  })
+  .refine(
+    ({ nextCronId, crons }) =>
+      new Set(crons.map((row) => row.id)).size === crons.length &&
+      crons.every((row) => row.id < nextCronId),
+  );
+
+export type CronConfig = z.infer<typeof cronConfigSchema>;
+
+type Menu = {
+  id: string;
+  expiresAt: number;
+  options: AgentOption[];
+  messages: { messageId: MessageId; text: string }[];
+};
+type ListMenu = Menu & { page: number; loading: boolean };
+type ChannelMenus = {
+  commandMenu: Menu | null;
+  agentMenu: Menu | null;
+  sessionMenu: (ListMenu & { cursors: (string | null)[] }) | null;
+  cwdMenu: ListMenu | null;
+  permissionMenu: Menu | null;
+  modelMenu:
+    | (Menu &
+        (
+          | { stage: "loading"; options: [] }
+          | { stage: "model"; options: AgentModel[] }
+          | { stage: "reasoning"; model: AgentOption }
+        ))
+    | null;
+};
+
+type Interaction = Omit<AgentInteraction, "questions"> & {
+  taskId: number;
+  questions: (AgentInteraction["questions"][number] & { answer: string | null })[];
+  decision: string | null;
+  status: "pending" | "ready" | "sending" | "closed";
+  resolution: string | null;
+  messages: { messageId: MessageId; questionIndex?: number | undefined; text: string }[];
+};
+
+// Menus, questions and the calculated schedule exist only while the service is running.
+export type State = Pick<SavedState, "inboundUpdates" | "nextTaskId" | "tasks"> & {
+  channels: (Omit<SavedState["channels"][number], "menuMessageIds"> & ChannelMenus)[];
+  crons: (CronConfig["crons"][number] & { nextRunAt: number | null; pendingRuns: number[] })[];
+  nextCronId: number;
+  interactions: Interaction[];
+  outbox: (SavedState["outbox"][number] & {
+    interactionId?: string | undefined;
+    questionIndex?: number | undefined;
+    promptEnd?: boolean | undefined;
+    menuId?: string | undefined;
+  })[];
+};

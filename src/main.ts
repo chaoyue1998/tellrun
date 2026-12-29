@@ -59,8 +59,11 @@ try {
     if (agent.unavailableReason) logger.warn({ agent: agent.name }, agent.unavailableReason);
     else logger.info({ agent: agent.name, version: agent.version }, "Agent CLI ready");
   }
+  phase = "Loading schedules";
   const state = createState({
     initialState: store.initialState,
+    readCrons: store.readCrons,
+    saveCrons: store.saveCrons,
     save: store.save,
     cwd: realpathSync(process.cwd()),
     defaultAgent: config.defaultAgent,
@@ -136,7 +139,8 @@ try {
       errorType: error instanceof Error ? error.name : "UnknownError",
       errorCode,
     },
-    ["Checking agents", "Loading config", "Loading state"].includes(phase) && error instanceof Error
+    ["Checking agents", "Loading config", "Loading state", "Loading schedules"].includes(phase) &&
+      error instanceof Error
       ? error.message
       : "Service failed",
   );

@@ -1,6 +1,6 @@
 import { Cron } from "croner";
 import { truncateText } from "../utils/text.js";
-import { activeTaskStatuses, type State } from "./schema.js";
+import type { CronConfig, SavedState, State } from "./schema.js";
 import type { ChannelIdentity } from "./types.js";
 
 type Source = Omit<ChannelIdentity, "chatId">;
@@ -17,6 +17,39 @@ function nextRun(expression: string, timezone: string, after: number) {
   } finally {
     cron?.stop();
   }
+}
+
+export function loadSchedules(
+  config: CronConfig,
+  channels: SavedState["channels"],
+  queues: SavedState["cronStates"] | Schedule[],
+  now = Date.now(),
+) {
+  const previous = new Map(queues.map((row) => [row.id, row] as const));
+  const channelIds = new Set(channels.map((channel) => channel.id));
+  const crons = config.crons.map((cron) => {
+    if (!channelIds.has(cron.channelId))
+      throw new Error(`Invalid cron.json: unknown channel for schedule #${cron.id}.`);
+    const prior = previous.get(cron.id);
+    // Preserve a due trigger when a command changes an unrelated schedule.
+    if (
+      prior &&
+      "expression" in prior &&
+      prior.enabled === cron.enabled &&
+      prior.expression === cron.expression &&
+      prior.timezone === cron.timezone
+    )
+      return { ...cron, nextRunAt: prior.nextRunAt, pendingRuns: prior.pendingRuns };
+    const next = nextRun(cron.expression, cron.timezone, now);
+    if (next === null)
+      throw new Error(`Invalid cron.json: check expression and timezone for schedule #${cron.id}.`);
+    return {
+      ...cron,
+      nextRunAt: cron.enabled ? next : null,
+      pendingRuns: cron.enabled ? (prior?.pendingRuns ?? []) : [],
+    };
+  });
+  return { nextCronId: config.nextCronId, crons };
 }
 
 function formatTime(timestamp: number | null, timezone: string) {
@@ -39,6 +72,8 @@ function formatModel(model: string | null, reasoningEffort: string | null) {
 
 export function createCrons(context: {
   read: () => State;
+  readCrons: () => CronConfig;
+  changeSchedule: (action: () => string) => string;
   update: <T>(action: () => T) => T;
   platformLabel: (platform: string) => string;
   agentLabel: (agentId: string) => string;
@@ -67,9 +102,7 @@ export function createCrons(context: {
   }
 
   function activeTask(cronId: number) {
-    return context
-      .read()
-      .tasks.find((task) => task.cron?.id === cronId && activeTaskStatuses.has(task.status));
+    return context.read().tasks.find((task) => task.cron?.id === cronId);
   }
 
   function advance(cron: Schedule, after: number) {
@@ -83,7 +116,21 @@ export function createCrons(context: {
     );
   }
 
+  function checkSchedules(apply: boolean, now = Date.now()) {
+    const state = context.read();
+    try {
+      const config = context.readCrons();
+      if (config.nextCronId < state.nextCronId)
+        return "Invalid cron.json: nextCronId cannot decrease.";
+      const loaded = loadSchedules(config, state.channels, state.crons, now);
+      if (apply) Object.assign(state, loaded);
+    } catch (error) {
+      return error instanceof Error ? error.message : "Cannot read cron.json.";
+    }
+  }
+
   return {
+    checkCronConfig: () => checkSchedules(false),
     handleCron(channelId: number, args: string, now = Date.now()) {
       const state = context.read();
       const channel = state.channels.find((item) => item.id === channelId);
@@ -140,8 +187,9 @@ export function createCrons(context: {
         const nextRunAt = nextRun(expression, timezone, now);
         if (!prompt || nextRunAt === null)
           return `Invalid cron expression or no future run. Use five fields.\n\n${usage}`;
-        return context.update(() => {
-          const state = context.read();
+        const error = checkSchedules(true, now);
+        if (error) return error;
+        return context.changeSchedule(() => {
           const id = state.nextCronId++;
           state.crons.push({
             id,
@@ -164,6 +212,8 @@ export function createCrons(context: {
       const action = input.match(/^(del|enable|disable)\s+([1-9]\d*)$/);
       const id = Number(action?.[2]);
       if (!action || !Number.isSafeInteger(id)) return usage;
+      const error = checkSchedules(true, now);
+      if (error) return error;
       const cron = state.crons.find((item) => item.id === id);
       if (!cron) return "Schedule not found. Send /cron to see task IDs.";
       if (action[1] === "enable" && cron.enabled)
@@ -172,18 +222,16 @@ export function createCrons(context: {
         action[1] === "enable" ? nextRun(cron.expression, cron.timezone, now) : null;
       if (action[1] === "enable" && nextRunAt === null)
         return "No future run could be calculated. Delete and recreate the schedule.";
-      return context.update(() => {
-        const state = context.read();
-        const current = state.crons.find((item) => item.id === cron.id);
-        if (!current) return "Schedule not found.";
-        const active = activeTask(current.id);
-        if (action[1] === "del") state.crons = state.crons.filter((item) => item.id !== current.id);
+      if (action[1] === "disable" && !cron.enabled) return `Cron #${id} is already disabled.`;
+      return context.changeSchedule(() => {
+        const active = activeTask(cron.id);
+        if (action[1] === "del") state.crons = state.crons.filter((item) => item.id !== cron.id);
         else {
-          current.enabled = action[1] === "enable";
-          current.nextRunAt = nextRunAt;
-          current.pendingRuns = [];
+          cron.enabled = action[1] === "enable";
+          cron.nextRunAt = nextRunAt;
+          cron.pendingRuns = [];
         }
-        return `Cron #${current.id} ${action[1] === "del" ? "deleted" : current.enabled ? "enabled" : "disabled"}.${action[1] === "enable" ? `\nNext: ${formatTime(nextRunAt, current.timezone)} (${current.timezone})` : active ? "\nThe active task will continue." : ""}`;
+        return `Cron #${cron.id} ${action[1] === "del" ? "deleted" : cron.enabled ? "enabled" : "disabled"}.${action[1] === "enable" ? `\nNext: ${formatTime(nextRunAt, cron.timezone)} (${cron.timezone})` : active ? "\nThe active task will continue." : ""}`;
       });
     },
     recoverCrons(source: Source, now = Date.now()) {

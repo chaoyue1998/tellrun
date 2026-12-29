@@ -1,8 +1,9 @@
 import { type Action, type Channel, findMenu, openMenus, resolveChoice } from "./choices.js";
-import { createCrons } from "./cron.js";
+import { createCrons, loadSchedules } from "./cron.js";
 import { createMenus } from "./menus.js";
+import { emptyMenus, savedState, scheduleConfig } from "./persistence.js";
 import { splitReply } from "./reply-text.js";
-import { activeTaskStatuses, type State } from "./schema.js";
+import type { CronConfig, SavedState, State } from "./schema.js";
 import {
   formatSessionHeading,
   isPlaceholderSessionName,
@@ -20,6 +21,8 @@ import type {
   InteractionAnswer,
   MessageId,
 } from "./types.js";
+
+const settledReceiptLimit = 100;
 
 function matchesSession(task: State["tasks"][number], channel: State["channels"][number]) {
   if (task.agent !== channel.agent) return false;
@@ -47,28 +50,37 @@ function taskHeading(
 }
 
 export function createState(options: {
-  initialState: State | undefined;
+  initialState: SavedState | undefined;
+  readCrons: () => CronConfig;
   capabilitiesFor: (platform: string) => ImCapabilities;
   platformLabel: (platform: string) => string;
-  save: (state: State) => void;
+  save: (state: SavedState) => void;
+  saveCrons: (config: CronConfig) => string | undefined;
   cwd: string;
   defaultAgent: string;
   availableAgents: readonly string[];
   agentLabel: (agentId: string) => string;
   permissionLabel: (agentId: string, mode: string | null) => string;
 }) {
-  let state: State = structuredClone(
-    options.initialState ?? {
-      channels: [],
-      inboundUpdates: [],
-      nextCronId: 1,
-      crons: [],
-      tasks: [],
-      interactions: [],
-      outbox: [],
-    },
+  const saved = options.initialState;
+  const schedules = loadSchedules(
+    options.readCrons(),
+    saved?.channels ?? [],
+    saved?.cronStates ?? [],
   );
-  if (!options.initialState) options.save(state);
+  if (saved?.tasks.some((task) => task.cron && task.cron.id >= schedules.nextCronId))
+    throw new Error("Invalid cron.json: nextCronId conflicts with an active task.");
+  let state: State = {
+    ...schedules,
+    channels:
+      saved?.channels.map(({ menuMessageIds, ...channel }) => ({ ...channel, ...emptyMenus })) ??
+      [],
+    inboundUpdates: saved?.inboundUpdates ?? [],
+    nextTaskId: saved?.nextTaskId ?? 1,
+    tasks: saved?.tasks ?? [],
+    interactions: [],
+    outbox: saved?.outbox ?? [],
+  };
   const { defaultAgent, agentLabel, permissionLabel, capabilitiesFor } = options;
   const availableAgents = new Set(options.availableAgents);
   let updating = false;
@@ -90,21 +102,7 @@ export function createState(options: {
           [...delivering.values()].some((reply) => reply.interactionId === item.id) ||
           state.outbox.some((reply) => reply.interactionId === item.id),
       );
-      const latest = new Set(
-        state.channels.map(
-          (channel) =>
-            state.tasks.findLast(
-              (task) => task.channelId === channel.id && !activeTaskStatuses.has(task.status),
-            )?.id,
-        ),
-      );
-      state.tasks = state.tasks.filter(
-        (task) =>
-          activeTaskStatuses.has(task.status) ||
-          latest.has(task.id) ||
-          state.interactions.some((item) => item.taskId === task.id),
-      );
-      options.save(state);
+      options.save(savedState(state));
       return structuredClone(result);
     } catch (error) {
       state = previous;
@@ -134,6 +132,14 @@ export function createState(options: {
       file.status = messageId !== undefined ? "sent" : unconfirmed ? "unconfirmed" : "failed";
       if (messageId !== undefined) file.messageId = messageId;
       if (failureNotice) file.detail = failureNotice;
+      const channel = state.channels.find((row) => row.id === channelId);
+      if (channel && channel.fileReceipts.length > settledReceiptLimit) {
+        let remaining = settledReceiptLimit;
+        channel.fileReceipts = channel.fileReceipts
+          .toReversed()
+          .filter((row) => row.status === "pending" || row.status === "sending" || remaining-- > 0)
+          .reverse();
+      }
     }
     delivering.delete(id);
     state.outbox = state.outbox.filter((reply) => reply.id !== id);
@@ -290,9 +296,7 @@ export function createState(options: {
 
   function activeTasks(source?: Pick<ChannelIdentity, "platform" | "accountId" | "userId">) {
     return state.tasks
-      .filter(
-        (task) => activeTaskStatuses.has(task.status) && (!source || taskInSource(task, source)),
-      )
+      .filter((task) => !source || taskInSource(task, source))
       .map((task) =>
         structuredClone({
           ...task,
@@ -313,7 +317,7 @@ export function createState(options: {
       if (!cron && activeTasks().some((task) => matchesSession(task, channel)))
         throw new Error("A task is already running in this session.");
       const task: State["tasks"][number] = {
-        id: state.tasks.reduce((max, item) => Math.max(max, item.id), 0) + 1,
+        id: state.nextTaskId++,
         channelId: channel.id,
         cron,
         cwd: channel.cwd,
@@ -330,14 +334,41 @@ export function createState(options: {
         reasoningEffort: channel.reasoningEffort,
         inputs: [],
         status: "queued",
-        result: null,
       };
       state.tasks.push(task);
       return task;
     });
   }
 
+  // Only message references survive a restart. Never recreate actionable stale choices.
+  for (const channel of saved?.channels ?? []) {
+    if (channel.menuMessageIds && capabilitiesFor(channel.platform).editMessages)
+      for (const messageId of channel.menuMessageIds)
+        enqueueReply(channel.id, "Menu expired. Reopen it and try again.", { messageId });
+  }
+  for (const interaction of saved?.interactions ?? []) {
+    const task = state.tasks.find((item) => item.id === interaction.taskId);
+    const channel = state.channels.find((item) => item.id === task?.channelId);
+    if (!task || !channel) continue;
+    const text = `${taskHeading(task, agentLabel)}\n\nService restarted. Request closed.`;
+    if (capabilitiesFor(channel.platform).editMessages) {
+      for (const messageId of interaction.messageIds) enqueueReply(channel.id, text, { messageId });
+    } else enqueueReply(channel.id, text);
+  }
+  options.save(savedState(state));
+
   const crons = createCrons({
+    readCrons: options.readCrons,
+    changeSchedule(action) {
+      // Persist the channel before a new schedule can reference it. The outer
+      // accept() saves the reply and queue changes only after the config write.
+      options.save(savedState(state));
+      const previous = structuredClone({ crons: state.crons, nextCronId: state.nextCronId });
+      const reply = action();
+      const error = options.saveCrons(scheduleConfig(state));
+      if (error) Object.assign(state, previous);
+      return error ?? reply;
+    },
     read: () => state,
     update,
     platformLabel: options.platformLabel,
@@ -452,11 +483,10 @@ export function createState(options: {
   }
 
   function finishTask(id: number, result: AgentResult) {
-    if (!state.tasks.some((task) => task.id === id && activeTaskStatuses.has(task.status))) return;
+    if (!state.tasks.some((task) => task.id === id)) return;
     update(() => {
       const task = state.tasks.find((task) => task.id === id);
       if (!task) throw new Error("Task not found.");
-      Object.assign(task, { status: result.status, result: result.text });
       for (const interaction of state.interactions.filter((item) => item.taskId === id))
         closeInteraction(interaction.id, "Task ended. Request closed.");
       const messages = result.messages?.length ? result.messages : [{ text: result.text }];
@@ -490,8 +520,8 @@ export function createState(options: {
           task.channelId,
           `Task #${id}, message ${index + 1}: ${input.status === "sending" ? "delivery unconfirmed" : "not sent"}. Task ended; not retried. Check the session before resending.`,
         );
-        input.status = "failed";
       }
+      state.tasks = state.tasks.filter((item) => item.id !== id);
     });
     drafts.delete(id);
   }
@@ -503,9 +533,7 @@ export function createState(options: {
       finishTask(id, { status: "cancelled", text: "Cancelled before starting." });
     } else
       update(() => {
-        const task = state.tasks.find(
-          (task) => task.id === id && activeTaskStatuses.has(task.status),
-        );
+        const task = state.tasks.find((task) => task.id === id);
         if (task) task.status = "cancelling";
         for (const interaction of state.interactions.filter((item) => item.taskId === id))
           closeInteraction(interaction.id, "Stopping. Request closed.");
@@ -591,18 +619,14 @@ export function createState(options: {
             cwd: options.cwd,
             agent: defaultAgent,
             agentStates: {},
-            agentMenu: null,
+            ...emptyMenus,
             sessionId: null,
             sessionGeneration: 0,
-            sessionMenu: null,
-            cwdMenu: null,
             fileReceipts: [],
             replyRetryAt: 0,
             permissionMode: null,
-            permissionMenu: null,
             model: null,
             reasoningEffort: null,
-            modelMenu: null,
           };
           state.channels.push(channel);
         }
@@ -799,7 +823,6 @@ export function createState(options: {
     ) {
       const index = state.tasks.findIndex(
         (task) =>
-          activeTaskStatuses.has(task.status) &&
           !claimedIds.has(task.id) &&
           state.channels.some(
             (channel) =>
@@ -835,14 +858,10 @@ export function createState(options: {
       });
     },
     recordSession(id: number, sessionId: string) {
-      const current = state.tasks.find(
-        (task) => task.id === id && activeTaskStatuses.has(task.status),
-      );
+      const current = state.tasks.find((task) => task.id === id);
       if (!current || current.sessionId === sessionId) return;
       update(() => {
-        const task = state.tasks.find(
-          (task) => task.id === id && activeTaskStatuses.has(task.status),
-        );
+        const task = state.tasks.find((task) => task.id === id);
         if (!task || task.sessionId === sessionId) return;
         const channel = state.channels.find((channel) => channel.id === task.channelId);
         if (channel && !task.cron && matchesSession(task, channel)) {
@@ -924,7 +943,7 @@ export function createState(options: {
     markRunning(id: number, runId: string) {
       update(() => {
         const task = state.tasks.find((task) => task.id === id);
-        if (!task || !activeTaskStatuses.has(task.status)) return;
+        if (!task) return;
         if (task.runId && task.runId !== runId) throw new Error("Task turn changed.");
         task.runId = runId;
         if (task.status === "dispatching") task.status = "running";
@@ -1104,13 +1123,7 @@ export function createState(options: {
           setAgent(channel.id, defaultAgent);
         }
       }
-      if (state.channels.some((channel) => openMenus(channel).length))
-        update(() => {
-          for (const channel of state.channels) closeMenus(channel);
-        });
-      for (const task of state.tasks.filter(
-        (task) => activeTaskStatuses.has(task.status) && task.status !== "queued",
-      )) {
+      for (const task of state.tasks.filter((task) => task.status !== "queued")) {
         if (
           task.status === "preparing" ||
           task.inputs.some((input) => input.status === "preparing")
@@ -1142,8 +1155,6 @@ export function createState(options: {
           text: "Service restarted; task result unknown. Check the project before sending a new task.",
         });
       }
-      for (const interaction of state.interactions)
-        closeInteraction(interaction.id, "Service restarted. Request closed.");
     },
     replyRetryAt,
     claimReply(

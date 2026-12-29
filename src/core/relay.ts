@@ -458,6 +458,14 @@ export function createRelayService(options: {
                     );
                     return;
                   }
+                  const error = options.state.checkCronConfig();
+                  if (error) {
+                    options.state.reply(
+                      snapshot.id,
+                      `Tellrun updated. ${error} Then send /restart.`,
+                    );
+                    return;
+                  }
                   options.state.reply(
                     snapshot.id,
                     `Tellrun updated (${outcome.previous} → ${outcome.current}) and restarted. Session and task state preserved.`,
@@ -469,12 +477,15 @@ export function createRelayService(options: {
               };
               return "Checking for Tellrun updates...";
             }
-            case "restart":
+            case "restart": {
               if (args) return "Use /restart without arguments.";
               if (!options.restart)
                 return "Restart is unavailable on this platform. Restart Tellrun from the terminal.";
+              const error = options.state.checkCronConfig();
+              if (error) return error;
               controlQuery = async () => options.restart?.();
               return "Tellrun restarted. Configuration reloaded; session and task state preserved.";
+            }
             case "cwd": {
               if (!args) {
                 if (!hasMenus)
