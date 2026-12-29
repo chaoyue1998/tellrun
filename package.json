@@ -1,6 +1,6 @@
 {
   "name": "tellrun",
-  "version": "4.1.1",
+  "version": "5.0.0",
   "description": "Self-hosted remote AI coding via Telegram, Feishu, and WeChat ClawBot with OpenAI Codex CLI and Antigravity CLI.",
   "keywords": [
     "agent-bot",
