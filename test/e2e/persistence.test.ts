@@ -143,3 +143,100 @@ test("an installation with a combined legacy state file cannot silently start em
   writeFileSync(join(app.dir, "state.json"), legacy);
   await app.run(im.port).failure(/incompatible state\.json.*unchanged/i);
 });
+
+for (const command of ["disable", "enable"] as const) {
+  test(`/cron ${command} applies a matching file edit without rewriting it`, async (t) => {
+    const app = sandbox(t);
+    const { im, service } = await app.start({ timeZone: "UTC", now: Date.UTC(2026, 0, 1, 9) });
+    const enable = command === "enable";
+    await im.wx("/cron add * * * * * original", /created.*enabled/i);
+    await im.tg("/cron add * * * * * heartbeat", /created.*enabled/i);
+    if (enable) await im.wx("/cron disable 1", /disabled/i);
+
+    const path = join(app.dir, "cron.json");
+    const config = JSON.parse(readFileSync(path, "utf8"));
+    config.crons[0].enabled = enable;
+    config.crons[0].prompt = "edited report";
+    const edited = JSON.stringify(config);
+    writeFileSync(path, edited);
+
+    await im.tg(`/cron ${command} 1`, enable ? /enabled[\s\S]*09:01/i : /disabled/i);
+    const listing = await im.wx("/cron", /Scheduled tasks: 2/);
+    const first = listing.text.split("\n\n")[1] ?? "";
+    assert.match(first, enable ? /#1 · Enabled/ : /#1 · Disabled/);
+    assert.match(first, /Task: edited report/);
+    const from = im.replies.length;
+    service.advanceTime(60_000);
+    await im.expectReply("telegram", /Codex reply for heartbeat/, from);
+    if (enable) await im.expectReply("weixin", /Codex reply for edited report/, from);
+    await service.stop();
+    const runs = im.replies.slice(from).filter((r) => /Cron #1 queued task/.test(r.text));
+    assert.equal(runs.length, enable ? 1 : 0);
+    assert.equal(readFileSync(path, "utf8"), edited);
+  });
+}
+
+test("a failed cron command leaves valid but unapplied file edits pending", async (t) => {
+  const app = sandbox(t);
+  const { im, service } = await app.start({ timeZone: "UTC", now: Date.UTC(2026, 0, 1, 9) });
+  await im.wx("/cron add * * * * * original", /created.*enabled/i);
+  const path = join(app.dir, "cron.json");
+  const edited = readFileSync(path, "utf8").replace("original", "future edit");
+  writeFileSync(path, edited);
+  await im.wx("/cron del 999", /not found/i);
+  await im.wx("/cron", /Task: original/);
+  service.advanceTime(60_000);
+  await im.expectReply("weixin", /Codex reply for original/);
+  await service.stop();
+  assert.equal(readFileSync(path, "utf8"), edited);
+});
+
+test("the last calculable minute blocks restart but still allows deleting a paused schedule", async (t) => {
+  const app = sandbox(t);
+  const { im, service } = await app.start({ timeZone: "UTC", now: Date.UTC(2999, 11, 31, 23, 58) });
+  await im.wx("/cron add * * * * * boundary", /created.*enabled/i);
+  service.advanceTime(60_000);
+  await im.expectReply("weixin", /paused.*\/cron del 1/);
+  await im.wx("/restart", /cron\.json/);
+  await im.wx("/cron del 1", /deleted/);
+  await im.wx("/cron", /No scheduled tasks/);
+  await service.stop();
+  assert.deepEqual(JSON.parse(readFileSync(join(app.dir, "cron.json"), "utf8")), {
+    nextCronId: 2,
+    crons: [],
+  });
+});
+
+test("repeated enable keeps queued triggers and a matching disable clears only the queue", async (t) => {
+  const app = sandbox(t);
+  const { im, service } = await app.start({ timeZone: "UTC", now: Date.UTC(2026, 0, 1, 9) });
+  await im.wx("/cron add * * * * * 运行检查", /created.*enabled/i);
+  service.advanceTime(120_000);
+  const approval = await im.expectReply("weixin", /Approval[\s\S]*npm run check/);
+  await im.tg("/cron enable 1", /already enabled/i);
+  await im.wx("/cron", /Active task: #1 · Pending: 1/);
+  const path = join(app.dir, "cron.json");
+  const config = JSON.parse(readFileSync(path, "utf8"));
+  config.crons[0].enabled = false;
+  writeFileSync(path, JSON.stringify(config));
+  await im.tg("/cron disable 1", /disabled.*active task will continue/i);
+  const disabled = await im.wx("/cron", /Disabled · Active task: #1/);
+  assert.doesNotMatch(disabled.text, /Pending/);
+  await im.choose(approval, /Decline/, /检查未执行/);
+  const idle = await im.wx("/cron", /Disabled/);
+  assert.doesNotMatch(idle.text, /Pending|Active task/);
+  await service.stop();
+});
+
+test("restart revalidates unchanged disabled schedules instead of relying on cached dates", async (t) => {
+  const { im, service } = await sandbox(t).start({
+    timeZone: "UTC",
+    now: Date.UTC(2999, 11, 31, 23, 58),
+  });
+  await im.wx("/cron add * * * * * boundary", /created.*enabled/i);
+  await im.wx("/cron disable 1", /disabled/i);
+  service.advanceTime(60_000);
+  await im.wx("/restart", /cron\.json/);
+  await im.wx("/cron", /Disabled/);
+  await service.stop();
+});

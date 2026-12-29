@@ -359,15 +359,15 @@ export function createState(options: {
 
   const crons = createCrons({
     readCrons: options.readCrons,
-    changeSchedule(action) {
-      // Persist the channel before a new schedule can reference it. The outer
-      // accept() saves the reply and queue changes only after the config write.
-      options.save(savedState(state));
-      const previous = structuredClone({ crons: state.crons, nextCronId: state.nextCronId });
-      const reply = action();
-      const error = options.saveCrons(scheduleConfig(state));
-      if (error) Object.assign(state, previous);
-      return error ?? reply;
+    applySchedules(schedules, writeConfig) {
+      if (writeConfig) {
+        // A new schedule may reference a channel first seen in this message.
+        options.save(savedState(state));
+        const error = options.saveCrons(scheduleConfig(schedules));
+        if (error) return error;
+      }
+      // A matching file can still contain edits absent from the running schedules.
+      Object.assign(state, schedules);
     },
     read: () => state,
     update,

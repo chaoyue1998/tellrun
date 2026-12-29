@@ -10,7 +10,7 @@ export const emptyMenus = {
   modelMenu: null,
 };
 
-export function scheduleConfig(state: State): CronConfig {
+export function scheduleConfig(state: Pick<State, "crons" | "nextCronId">): CronConfig {
   return {
     nextCronId: state.nextCronId,
     crons: state.crons.map(({ nextRunAt, pendingRuns, ...config }) => config),

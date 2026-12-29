@@ -32,15 +32,13 @@ export function loadSchedules(
     if (!channelIds.has(cron.channelId))
       throw new Error(`Invalid cron.json: unknown channel for schedule #${cron.id}.`);
     const prior = previous.get(cron.id);
-    // Preserve a due trigger when a command changes an unrelated schedule, and allow
-    // deleting a runtime-paused schedule whose expression and timezone are unchanged.
+    // Keep due triggers. Deleting an unchanged schedule needs no future run.
     if (
       prior &&
       "expression" in prior &&
       prior.expression === cron.expression &&
       prior.timezone === cron.timezone &&
-      (prior.enabled === cron.enabled ||
-        (cron.id === deletingId && !prior.enabled && prior.nextRunAt === null))
+      (prior.enabled === cron.enabled || cron.id === deletingId)
     )
       return { ...cron, nextRunAt: prior.nextRunAt, pendingRuns: prior.pendingRuns };
     const next = nextRun(cron.expression, cron.timezone, now);
@@ -76,7 +74,10 @@ function formatModel(model: string | null, reasoningEffort: string | null) {
 export function createCrons(context: {
   read: () => State;
   readCrons: () => CronConfig;
-  changeSchedule: (action: () => string) => string;
+  applySchedules: (
+    schedules: Pick<State, "crons" | "nextCronId">,
+    writeConfig: boolean,
+  ) => string | undefined;
   update: <T>(action: () => T) => T;
   platformLabel: (platform: string) => string;
   agentLabel: (agentId: string) => string;
@@ -119,22 +120,13 @@ export function createCrons(context: {
     );
   }
 
-  function readSchedules(
-    now = Date.now(),
-    options?: { deletingId?: number; validateAll?: boolean },
-  ) {
+  function readSchedules(now: number, previous: Schedule[], deletingId?: number) {
     const state = context.read();
     try {
       const config = context.readCrons();
       if (config.nextCronId < state.nextCronId)
         return "Invalid cron.json: nextCronId cannot decrease.";
-      return loadSchedules(
-        config,
-        state.channels,
-        options?.validateAll ? [] : state.crons,
-        now,
-        options?.deletingId,
-      );
+      return loadSchedules(config, state.channels, previous, now, deletingId);
     } catch (error) {
       return error instanceof Error ? error.message : "Cannot read cron.json.";
     }
@@ -142,7 +134,8 @@ export function createCrons(context: {
 
   return {
     checkCronConfig() {
-      const loaded = readSchedules(Date.now(), { validateAll: true });
+      // Recalculate every schedule just as a fresh service would.
+      const loaded = readSchedules(Date.now(), []);
       return typeof loaded === "string" ? loaded : undefined;
     },
     handleCron(channelId: number, args: string, now = Date.now()) {
@@ -201,54 +194,58 @@ export function createCrons(context: {
         const nextRunAt = nextRun(expression, timezone, now);
         if (!prompt || nextRunAt === null)
           return `Invalid cron expression or no future run. Use five fields.\n\n${usage}`;
-        const loaded = readSchedules(now);
+        const loaded = readSchedules(now, state.crons);
         if (typeof loaded === "string") return loaded;
-        return context.changeSchedule(() => {
-          Object.assign(state, loaded);
-          const id = state.nextCronId++;
-          state.crons.push({
-            id,
-            channelId,
-            expression,
-            timezone,
-            prompt,
-            cwd,
-            agent: channel.agent,
-            model: channel.model,
-            reasoningEffort: channel.reasoningEffort,
-            permissionMode: channel.permissionMode,
-            enabled: true,
-            nextRunAt,
-            pendingRuns: [],
-          });
-          return `Cron #${id} created (enabled).\n${expression}\nAgent: ${context.agentLabel(channel.agent)}\nModel: ${formatModel(channel.model, channel.reasoningEffort)}\nPermissions: ${context.permissionLabel(channel.agent, channel.permissionMode)}\nTimezone: ${timezone}\nDirectory: ${cwd}\nTask: ${prompt}\nNext: ${formatTime(nextRunAt, timezone)}`;
+        const id = loaded.nextCronId++;
+        loaded.crons.push({
+          id,
+          channelId,
+          expression,
+          timezone,
+          prompt,
+          cwd,
+          agent: channel.agent,
+          model: channel.model,
+          reasoningEffort: channel.reasoningEffort,
+          permissionMode: channel.permissionMode,
+          enabled: true,
+          nextRunAt,
+          pendingRuns: [],
         });
+        const error = context.applySchedules(loaded, true);
+        if (error) return error;
+        return `Cron #${id} created (enabled).\n${expression}\nAgent: ${context.agentLabel(channel.agent)}\nModel: ${formatModel(channel.model, channel.reasoningEffort)}\nPermissions: ${context.permissionLabel(channel.agent, channel.permissionMode)}\nTimezone: ${timezone}\nDirectory: ${cwd}\nTask: ${prompt}\nNext: ${formatTime(nextRunAt, timezone)}`;
       }
       const action = input.match(/^(del|enable|disable)\s+([1-9]\d*)$/);
       const id = Number(action?.[2]);
       if (!action || !Number.isSafeInteger(id)) return usage;
-      const loaded = readSchedules(now, action[1] === "del" ? { deletingId: id } : undefined);
+      const deleting = action[1] === "del";
+      const enable = action[1] === "enable";
+      const loaded = readSchedules(now, state.crons, deleting ? id : undefined);
       if (typeof loaded === "string") return loaded;
       const cron = loaded.crons.find((item) => item.id === id);
       if (!cron) return "Schedule not found. Send /cron to see task IDs.";
-      if (action[1] === "enable" && cron.enabled)
-        return `Cron #${cron.id} is already enabled.\nNext: ${formatTime(cron.nextRunAt, cron.timezone)} (${cron.timezone})`;
-      const nextRunAt =
-        action[1] === "enable" ? nextRun(cron.expression, cron.timezone, now) : null;
-      if (action[1] === "enable" && nextRunAt === null)
-        return "No future run could be calculated. Delete and recreate the schedule.";
-      if (action[1] === "disable" && !cron.enabled) return `Cron #${id} is already disabled.`;
-      return context.changeSchedule(() => {
-        Object.assign(state, loaded);
-        const active = activeTask(cron.id);
-        if (action[1] === "del") state.crons = state.crons.filter((item) => item.id !== cron.id);
-        else {
-          cron.enabled = action[1] === "enable";
-          cron.nextRunAt = nextRunAt;
-          cron.pendingRuns = [];
-        }
-        return `Cron #${cron.id} ${action[1] === "del" ? "deleted" : cron.enabled ? "enabled" : "disabled"}.${action[1] === "enable" ? `\nNext: ${formatTime(nextRunAt, cron.timezone)} (${cron.timezone})` : active ? "\nThe active task will continue." : ""}`;
-      });
+
+      const writeConfig = deleting || cron.enabled !== enable;
+      const already =
+        !writeConfig && state.crons.find((item) => item.id === id)?.enabled === enable;
+      if (deleting) {
+        loaded.crons = loaded.crons.filter((item) => item.id !== id);
+      } else if (writeConfig) {
+        cron.enabled = enable;
+        cron.nextRunAt = enable ? nextRun(cron.expression, cron.timezone, now) : null;
+        if (enable && cron.nextRunAt === null)
+          return "No future run could be calculated. Delete and recreate the schedule.";
+        cron.pendingRuns = [];
+      }
+
+      const error = context.applySchedules(loaded, writeConfig);
+      if (error) return error;
+      const status = deleting ? "deleted" : enable ? "enabled" : "disabled";
+      const reply = `Cron #${id} ${already ? "is already " : ""}${status}.`;
+      if (enable)
+        return `${reply}\nNext: ${formatTime(cron.nextRunAt, cron.timezone)} (${cron.timezone})`;
+      return activeTask(id) ? `${reply} The active task will continue.` : reply;
     },
     recoverCrons(source: Source, now = Date.now()) {
       const channels = channelsFor([source]);
